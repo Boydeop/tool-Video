@@ -58,12 +58,12 @@ class ConciseAudioFirstTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             vi=Path(temp)/"vi.mp3";ko=Path(temp)/"ko.mp3"
             vi.write_bytes(b"fake mp3");ko.write_bytes(b"fake mp3")
-            with patch("studio.voice.synthesize",side_effect=[vi,ko]) as synth,\
-                 patch("studio.voice.audio_duration",side_effect=[2.8,1.1]):
+            with patch("studio.voice.synthesize",side_effect=lambda text,*args:vi if text=="Nhân viên công ty" else ko) as synth,\
+                 patch("studio.voice.audio_duration",side_effect=lambda path:2.8 if path==vi else 1.1):
                 events,scenes=voice.prepare_events([q],temp,5.5,2.8,
                                     intro=1.5,transition=.8,return_scenes=True)
-            self.assertEqual(synth.call_args_list[0].args[0],"Nhân viên công ty")
-            self.assertEqual(synth.call_args_list[1].args[0],"회사원")
+            self.assertCountEqual([call.args[0] for call in synth.call_args_list],
+                                  ["Nhân viên công ty","회사원"])
             scene=scenes[0]
             self.assertEqual(len(events),2)
             self.assertLess((events[0][1]/1000)+2.8,scene.countdown_start)

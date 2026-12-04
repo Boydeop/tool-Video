@@ -12,6 +12,7 @@ from pathlib import Path
 import subprocess
 import time
 import uuid
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextvars import copy_context
 
@@ -19,6 +20,7 @@ from .fftools import binary, hidden_subprocess
 from .run_limits import check_budget,network_timeout,BudgetExpired,RunCancelled
 
 LOGGER=logging.getLogger("tienghansoeasy.voice")
+_CACHE_LOCKS=[threading.RLock() for _ in range(64)]
 VOICES={
     "vi":("vi-VN-HoaiMyNeural","vi-VN-NamMinhNeural"),
     "ko":("ko-KR-SunHiNeural","ko-KR-InJoonNeural"),
@@ -77,36 +79,38 @@ def synthesize(text,voice,cache_dir,engine="auto"):
         voices=VOICES[language] if provider=="edge" else (language,)
         for name in voices:
             digest=hashlib.sha256((provider+"|"+name+"|"+text).encode("utf-8")).hexdigest()
-            target=cache/(digest+".mp3")
-            if target.is_file() and target.stat().st_size>100:
-                return target
-            # Retry transient Edge NoAudioReceived, then try next voice/provider.
-            tries=2 if provider=="edge" else 1
-            for attempt in range(tries):
-                check_budget()
-                tmp=cache/(digest+"."+uuid.uuid4().hex+".working.mp3")
-                tmp.unlink(missing_ok=True)
-                try:
-                    if provider=="edge":
-                        asyncio.run(_speak_edge(text,name,tmp))
-                    else:
-                        _speak_google(text,language,tmp)
-                    if not tmp.is_file() or tmp.stat().st_size<=100:
-                        raise SpeechError("TTS không trả dữ liệu âm thanh.")
-                    tmp.replace(target)
-                    LOGGER.info("TTS generated via %s for %s (%s bytes)",provider,language,target.stat().st_size)
+            # Bound lock storage while serializing identical cache entries.
+            with _CACHE_LOCKS[int(digest[:8],16)%len(_CACHE_LOCKS)]:
+                target=cache/(digest+".mp3")
+                if target.is_file() and target.stat().st_size>100:
                     return target
-                except (BudgetExpired,RunCancelled):
+                # Retry transient Edge NoAudioReceived, then try next voice/provider.
+                tries=2 if provider=="edge" else 1
+                for attempt in range(tries):
+                    check_budget()
+                    tmp=cache/(digest+"."+uuid.uuid4().hex+".working.mp3")
                     tmp.unlink(missing_ok=True)
-                    raise
-                except Exception as exc:
-                    tmp.unlink(missing_ok=True)
-                    # Never log text or complete URL; error type is enough.
-                    LOGGER.warning("TTS provider=%s voice=%s attempt=%s error=%s",
-                                   provider,name,attempt+1,type(exc).__name__)
-                    errors.append(provider+" "+name+": "+type(exc).__name__)
-                    if attempt+1<tries:
-                        time.sleep(0.7*(attempt+1))
+                    try:
+                        if provider=="edge":
+                            asyncio.run(_speak_edge(text,name,tmp))
+                        else:
+                            _speak_google(text,language,tmp)
+                        if not tmp.is_file() or tmp.stat().st_size<=100:
+                            raise SpeechError("TTS không trả dữ liệu âm thanh.")
+                        tmp.replace(target)
+                        LOGGER.info("TTS generated via %s for %s (%s bytes)",provider,language,target.stat().st_size)
+                        return target
+                    except (BudgetExpired,RunCancelled):
+                        tmp.unlink(missing_ok=True)
+                        raise
+                    except Exception as exc:
+                        tmp.unlink(missing_ok=True)
+                        # Never log text or complete URL; error type is enough.
+                        LOGGER.warning("TTS provider=%s voice=%s attempt=%s error=%s",
+                                       provider,name,attempt+1,type(exc).__name__)
+                        errors.append(provider+" "+name+": "+type(exc).__name__)
+                        if attempt+1<tries:
+                            time.sleep(0.7*(attempt+1))
     raise SpeechError(
         "Không nhận được âm thanh từ các dịch vụ TTS. "
         +"; ".join(errors[-5:])
