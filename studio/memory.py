@@ -45,6 +45,8 @@ class QuestionMemory:
             BEGIN SELECT RAISE(ABORT,'Question memory is append-only'); END;
         """)
         c.execute("BEGIN IMMEDIATE")
+        # Older builds must rebuild their derived index if used again.
+        c.execute("DELETE FROM app_migrations WHERE name='memory_characters_v1'")
         if c.execute("SELECT 1 FROM app_migrations WHERE name='permanent_memory_v1'").fetchone():
             return
         # Read actual content, including trash hashes and both sides of repairs.

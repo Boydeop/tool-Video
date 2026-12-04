@@ -106,6 +106,7 @@ class UpgradeSafetyTests(unittest.TestCase):
             store=Store(path)
             with store.db(immediate=True) as c:
                 c.execute("INSERT INTO question_memory(kind,digest,value,length,source_id,topic,first_seen) VALUES('prompt','digest','câu cũ',6,'old','topic','2000')")
+                c.execute("INSERT INTO app_migrations VALUES('memory_characters_v1')")
                 c.execute('CREATE TABLE memory_characters(character TEXT,memory_id INTEGER,occurrences INTEGER)')
                 c.execute('CREATE TRIGGER memory_index_insert AFTER INSERT ON question_memory BEGIN SELECT 1; END')
                 before=[tuple(row) for row in c.execute('SELECT * FROM question_memory')]
@@ -114,3 +115,4 @@ class UpgradeSafetyTests(unittest.TestCase):
                 self.assertEqual([tuple(row) for row in c.execute('SELECT * FROM question_memory')],before)
                 self.assertIsNone(c.execute("SELECT 1 FROM sqlite_master WHERE name='memory_characters'").fetchone())
                 self.assertIsNone(c.execute("SELECT 1 FROM sqlite_master WHERE name='memory_index_insert'").fetchone())
+                self.assertIsNone(c.execute("SELECT 1 FROM app_migrations WHERE name='memory_characters_v1'").fetchone())
