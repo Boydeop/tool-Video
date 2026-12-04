@@ -416,9 +416,44 @@ class Store(BatchStore, QuestionMemory):
             c.execute("""UPDATE outbound_posts SET status=?,remote_id=?,error=?,updated_at=?
                          WHERE id=?""",(status,str(remote_id)[:200],str(error)[:700],utcnow(),jid))
 
-    def list_outbound(self,limit=100):
+    def _list_publications(self, table, limit):
+        # All actionable jobs remain visible even when history is bounded.
         with self.db() as c:
-            return [dict(r) for r in c.execute("SELECT * FROM outbound_posts ORDER BY created_at DESC LIMIT ?",(limit,))]
+            c.execute("BEGIN")
+            active = c.execute(f"SELECT * FROM {table} WHERE status IN "
+                               "('scheduled','publishing','needs_review') "
+                               "ORDER BY updated_at DESC,id DESC").fetchall()
+            history = c.execute(f"SELECT * FROM {table} WHERE status NOT IN "
+                                "('scheduled','publishing','needs_review') "
+                                "ORDER BY updated_at DESC,id DESC LIMIT ?", (limit,)).fetchall()
+            return [dict(row) for row in [*active, *history]]
+
+    def list_outbound(self, limit=100):
+        return self._list_publications("outbound_posts", limit)
+
+    def publication_page(self, page=1, page_size=20):
+        if page < 1 or not 1 <= page_size <= 100:
+            raise ValueError("Trang lịch sử đăng bài không hợp lệ.")
+        union = """SELECT id,video_path,platform,title,caption,publish_at,status,
+                          remote_id,error,created_at,updated_at,target_key,0 legacy
+                   FROM outbound_posts
+                   UNION ALL
+                   SELECT id,video_path,'facebook',title,caption,scheduled_at,status,
+                          remote_id,error,created_at,updated_at,target_key,1 legacy
+                   FROM jobs"""
+        active = "status IN ('scheduled','publishing','needs_review')"
+        with self.db() as c:
+            c.execute("BEGIN")
+            total = c.execute(f"SELECT COUNT(*) FROM ({union}) WHERE NOT ({active})").fetchone()[0]
+            pages = max(1, (total + page_size - 1) // page_size)
+            page = min(page, pages)
+            order = " ORDER BY updated_at DESC,legacy DESC,id DESC"
+            pending = c.execute(f"SELECT * FROM ({union}) WHERE {active}" + order).fetchall()
+            history = c.execute(f"SELECT * FROM ({union}) WHERE NOT ({active})" + order +
+                                " LIMIT ? OFFSET ?", (page_size, (page - 1) * page_size)).fetchall()
+        return {"active": [dict(row, legacy=bool(row["legacy"])) for row in pending],
+                "history": [dict(row, legacy=bool(row["legacy"])) for row in history], "page": page,
+                "pages": pages, "page_size": page_size, "history_total": total}
 
     def has_outbound(self,video_path):
         with self.db() as c:
@@ -746,9 +781,7 @@ class Store(BatchStore, QuestionMemory):
         return jid
 
     def list_jobs(self, limit=100):
-        with self.db() as c:
-            return [dict(r) for r in c.execute(
-                "SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?",(limit,))]
+        return self._list_publications("jobs", limit)
 
     def claim_due(self):
         now=utcnow()

@@ -198,6 +198,11 @@ def create_server(service, host="127.0.0.1", port=8765):
                 elif url.path == "/api/models":
                     params = parse_qs(url.query)
                     self.respond(200, list_models(params.get("provider", [""])[0]))
+                elif url.path == "/api/publications":
+                    params = parse_qs(url.query)
+                    self.respond(200, service.store.publication_page(
+                        page=int(params.get("page", ["1"])[0]),
+                        page_size=int(params.get("page_size", ["20"])[0])))
                 elif url.path == "/api/questions":
                     params = parse_qs(url.query)
                     result = service.store.question_page(

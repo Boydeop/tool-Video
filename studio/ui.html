@@ -441,6 +441,7 @@ YOUR_KRDICT_API_KEY</div></details>
     <div class="actions"><button class="btn" id="crossSchedule">Lên lịch các nền tảng đã chọn</button><button class="btn secondary" id="crossPublishNow">Đăng ngay các nền tảng đã chọn</button></div>
     <div class="tablewrap"><table class="table"><thead><tr><th>Nền tảng</th><th>Video</th><th>Thời gian</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
       <tbody id="crossJobs"></tbody></table></div>
+    <div class="actions"><button class="btn secondary small" id="publicationPrev">← Lịch sử trước</button><span id="publicationPageInfo"></span><button class="btn secondary small" id="publicationNext">Lịch sử tiếp →</button></div>
   </div>
 
   <div class="card">
@@ -1532,6 +1533,32 @@ async function recoverActiveExport(){
    }
  }catch(_){}
 }
+let publicationRequest=0;
+async function loadPublications(page=state.publicationPage||1){
+ const request=++publicationRequest;
+ try{
+   const result=await api("/api/publications?page="+page);
+   if(request!==publicationRequest)return;
+   state.publicationPage=result.page;
+   state.publications=[...result.active,...result.history];
+   $("publicationPageInfo").textContent=result.active.length+" lịch cần xử lý · Lịch sử trang "+result.page+" / "+result.pages+" · "+result.history_total+" mục";
+   $("publicationPrev").disabled=result.page<=1;
+   $("publicationNext").disabled=result.page>=result.pages;
+   updatePlatforms();
+ }catch(error){
+   if(request===publicationRequest)notice("Không tải được lịch đăng: "+error.message,"error");
+ }
+}
+$("publicationPrev").addEventListener("click",()=>loadPublications(state.publicationPage-1));
+$("publicationNext").addEventListener("click",()=>loadPublications(state.publicationPage+1));
+async function changePublication(post,action,when){
+ const uncertain=action==="cancel"&&post.status==="needs_review";
+ if(uncertain&&!confirm("Bạn đã kiểm tra bài đăng trên nền tảng và muốn huỷ lịch này?"))return;
+ const result=await run(()=>api("/api/publication/manage",{
+   id:post.id,legacy:post.legacy===true,action,when,
+   confirmed:uncertain||action==="retry"}));
+ if(result)await loadPublications();
+}
 function updatePlatforms(){
  const yt=state.youtube||{},ig=state.instagram||{};
  $("ytStatus").textContent=yt.connected?"Đã lưu OAuth":yt.oauth_status==="authorizing"?
@@ -1541,8 +1568,7 @@ function updatePlatforms(){
  $("igStatus").textContent=ig.connected?"Đã xác minh: "+(ig.username||ig.ig_id):"Chưa kết nối";
  $("igInfo").textContent=ig.note||"Cần Instagram Professional và URL video công khai";
  const rows=$("crossJobs");rows.replaceChildren();
- const posts=[...(state.outbound||[]),...(state.jobs||[]).map(job=>({...job,legacy:true,platform:"facebook",publish_at:job.scheduled_at}))];
- posts.sort((a,b)=>new Date(b.publish_at)-new Date(a.publish_at));
+ const posts=state.publications||[];
  for(const post of posts){
    const tr=make("tr");
    const thumbJob=(state.youtubeThumbJobs||[]).find(x=>x.video_path===post.video_path);
@@ -1581,33 +1607,12 @@ function updatePlatforms(){
          if(!confirm("Bạn đã kiểm tra trên nền tảng và xác nhận video này cần được đăng lại?"))return;
          when=date.toISOString();
        }
-       const result=await run(()=>api("/api/publication/manage",{
-         id:post.id,legacy:post.legacy===true,action:cancelling?"cancel":"retry",
-         confirmed:!cancelling,when}));
-       if(result){
-         const source=post.legacy?state.jobs:state.outbound;
-         const saved=source.find(job=>job.id===post.id);
-         if(saved){
-           saved.status=result.status;
-           if(when)saved[post.legacy?"scheduled_at":"publish_at"]=when;
-         }
-         updatePlatforms();
-       }
+       await changePublication(post,cancelling?"cancel":"retry",when);
      };
      actions.append(button);
      if(post.status==="needs_review"){
        const cancel=make("button","Đã kiểm tra, huỷ lịch");
-       cancel.onclick=async()=>{
-         if(!confirm("Bạn đã kiểm tra bài đăng trên nền tảng và muốn huỷ lịch này?"))return;
-         const result=await run(()=>api("/api/publication/manage",{
-           id:post.id,legacy:post.legacy===true,action:"cancel",confirmed:true}));
-         if(result){
-           const source=post.legacy?state.jobs:state.outbound;
-           const saved=source.find(job=>job.id===post.id);
-           if(saved)saved.status=result.status;
-           updatePlatforms();
-         }
-       };
+       cancel.onclick=()=>changePublication(post,"cancel");
        actions.append(cancel);
      }
    }
@@ -1760,11 +1765,11 @@ async function loadStatus(){
  state.batches=data.batches||[];
  const memory=data.question_memory||{};
  $("memorySummary").textContent=Number(memory.questions_seen||0)+" câu đã nhớ · "+Number(memory.prompts||0)+" cách hỏi · "+Number(memory.answers||0)+" đáp án";
- state.productionRuns=data.production_runs||[];state.outbound=data.outbound_posts||[];
+ state.productionRuns=data.production_runs||[];
  state.upcomingEvents=data.upcoming_events||[];
  state.youtube=data.youtube||{};state.instagram=data.instagram||{};
  state.youtubeThumbJobs=data.youtube_thumbnails||[];
- state.jobs=data.jobs||[];state.videos=data.videos||[];
+ state.videos=data.videos||[];
  state.production=data.production||{};state.facebook=data.facebook||{};
  state.providers=data.providers||{};
  state.models=data.models||{};
@@ -1780,7 +1785,7 @@ async function loadStatus(){
 
  renderBatches();renderQuestions();renderVideos();updateModelPanel();
  updateProductionPanel();updateFacebookPanel();updateAutopilotHistory();updatePlatforms();updateMaintenance(data.cache);renderUpcomingEvents();
- await loadQuestionPage();
+ await Promise.all([loadQuestionPage(),loadPublications()]);
 }
 $("memoryImport").addEventListener("click",()=>run(async()=>{
  const file=$("memoryFile").files[0];

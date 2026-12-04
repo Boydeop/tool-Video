@@ -114,8 +114,13 @@ class PublicationSafetyTests(unittest.TestCase):
                 patch.object(main,'Service',return_value=service), \
                 patch.object(service.store,'recover_incomplete_runs') as recover, \
                 patch.object(main,'Scheduler') as scheduler:
-            with self.assertRaises(OSError):
-                main.main()
+            import io
+            with patch('sys.stderr', new_callable=io.StringIO) as errors:
+                with self.assertRaises(SystemExit) as exit_status:
+                    main.main()
+            self.assertEqual(exit_status.exception.code, 1)
+            self.assertIn('Studio đang chạy', errors.getvalue())
+            self.assertNotIn('Traceback', errors.getvalue())
             recover.assert_not_called()
             scheduler.assert_not_called()
 

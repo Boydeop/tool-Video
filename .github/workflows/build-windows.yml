@@ -87,6 +87,10 @@ jobs:
             if ($null -eq $status.question_counts) { throw 'EXE /api/status smoke test failed' }
             $questions = Invoke-RestMethod -Uri "http://127.0.0.1:8765/api/questions?stage=ready" -TimeoutSec 5 -NoProxy
             if ($null -eq $questions.items -or $null -eq $questions.total) { throw 'EXE question pagination smoke test failed' }
+            $publications = Invoke-RestMethod -Uri "http://127.0.0.1:8765/api/publications" -TimeoutSec 5 -NoProxy
+            if ($null -eq $publications.active -or $null -eq $publications.history -or $null -eq $publications.history_total) {
+              throw 'EXE publication pagination smoke test failed'
+            }
             $random = Invoke-RestMethod -Uri "http://127.0.0.1:8765/api/topic/random" -TimeoutSec 5 -NoProxy
             if (-not $random.topic) { throw "EXE random topic endpoint failed" }
             if (-not $status.models.gemini) { throw "EXE model settings missing from status" }

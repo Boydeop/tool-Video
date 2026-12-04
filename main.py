@@ -33,7 +33,12 @@ def main():
         serve(service);return
     if args.command=="worker":
         from studio.instance_lock import instance_lock
-        with instance_lock(service.root / "studio.instance.lock"):
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            try:
+                stack.enter_context(instance_lock(service.root / "studio.instance.lock"))
+            except OSError as exc:
+                parser.exit(1, str(exc) + "\n")
             service.store.recover_incomplete_runs()
             Scheduler(service.store).run()
         return
