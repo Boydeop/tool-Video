@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import time
 
-_HASHED_AUDIO=re.compile(r"^[0-9a-f]{64}(?:\.working)?\.mp3$")
+_HASHED_AUDIO=re.compile(r"^[0-9a-f]{64}(?:(?:\.[0-9a-f]{32})?\.working)?\.mp3$")
 _PREVIEW=re.compile(r"^preview_[0-9a-f]{12}\.mp4$")
 
 class CacheManager:

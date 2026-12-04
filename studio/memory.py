@@ -37,33 +37,14 @@ class QuestionMemory:
             UNIQUE(kind,digest));
           CREATE INDEX IF NOT EXISTS memory_length ON question_memory(kind,length);
           CREATE INDEX IF NOT EXISTS memory_source ON question_memory(source_id);
-          CREATE TABLE IF NOT EXISTS memory_characters(
-            character TEXT NOT NULL, memory_id INTEGER NOT NULL,
-            occurrences INTEGER NOT NULL, PRIMARY KEY(character,memory_id));
-          CREATE TRIGGER IF NOT EXISTS memory_index_insert AFTER INSERT ON question_memory
-          BEGIN
-            INSERT INTO memory_characters(character,memory_id,occurrences)
-            SELECT character,NEW.id,COUNT(*) FROM (
-              WITH RECURSIVE positions(n) AS (
-                SELECT 1 UNION ALL SELECT n+1 FROM positions WHERE n<NEW.length)
-              SELECT substr(NEW.value,n,1) character FROM positions)
-            GROUP BY character;
-          END;
+          DROP TRIGGER IF EXISTS memory_index_insert;
+          DROP TABLE IF EXISTS memory_characters;
           CREATE TRIGGER IF NOT EXISTS memory_no_delete BEFORE DELETE ON question_memory
             BEGIN SELECT RAISE(ABORT,'Question memory is append-only'); END;
           CREATE TRIGGER IF NOT EXISTS memory_no_update BEFORE UPDATE ON question_memory
             BEGIN SELECT RAISE(ABORT,'Question memory is append-only'); END;
         """)
         c.execute("BEGIN IMMEDIATE")
-        if not c.execute("SELECT 1 FROM app_migrations WHERE name='memory_characters_v1'").fetchone():
-            c.execute("""INSERT OR IGNORE INTO memory_characters(character,memory_id,occurrences)
-                SELECT substr(m.value,p.n,1),m.id,COUNT(*) FROM question_memory m
-                JOIN (WITH RECURSIVE positions(n) AS (
-                  SELECT 1 UNION ALL SELECT n+1 FROM positions
-                  WHERE n<(SELECT COALESCE(MAX(length),0) FROM question_memory))
-                  SELECT n FROM positions) p ON p.n<=m.length
-                GROUP BY m.id,substr(m.value,p.n,1)""")
-            c.execute("INSERT INTO app_migrations VALUES('memory_characters_v1')")
         if c.execute("SELECT 1 FROM app_migrations WHERE name='permanent_memory_v1'").fetchone():
             return
         # Read actual content, including trash hashes and both sides of repairs.
@@ -106,25 +87,9 @@ class QuestionMemory:
             low = math.ceil(threshold * len(value) / (2-threshold))
             high = math.floor((2-threshold) * len(value) / threshold)
             matcher = SequenceMatcher(None, "", value, autojunk=False)
-            characters=sorted(set(value))
-            placeholders=",".join("?" for _ in characters)
-            # Shared character mass is an upper bound on SequenceMatcher's
-            # matched characters. This filter preserves every possible match.
-            query="""SELECT m.value FROM memory_characters p
-                JOIN question_memory m ON m.id=p.memory_id
-                WHERE m.kind=? AND m.length BETWEEN ? AND ? AND m.source_id!=?
-                AND p.character IN ("""+placeholders+""") GROUP BY m.id
-                HAVING 2*SUM(p.occurrences)>=?*(m.length+?)"""
-            values=(kind,low,high,source_id,*characters,threshold,len(value))
-            # SQLite text functions stop at NUL; retain exact matching semantics
-            # for any older/imported entries containing that character.
-            if "\0" in value:
-                query="SELECT value FROM question_memory WHERE kind=? AND length BETWEEN ? AND ? AND source_id!=?"
-                values=(kind,low,high,source_id)
-            else:
-                query+=" UNION SELECT value FROM question_memory WHERE kind=? AND length BETWEEN ? AND ? AND source_id!=? AND instr(value,char(0))>0"
-                values=(*values,kind,low,high,source_id)
-            for row in c.execute(query,values):
+            for row in c.execute("""SELECT value FROM question_memory
+                WHERE kind=? AND length BETWEEN ? AND ? AND source_id!=?""",
+                (kind,low,high,source_id)):
                 matcher.set_seq1(row["value"])
                 if matcher.quick_ratio() >= threshold and matcher.ratio() >= threshold:
                     raise DuplicateQuestion("Bộ nhớ local: nội dung gần trùng với lịch sử đã lưu.")

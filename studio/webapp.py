@@ -35,6 +35,17 @@ def create_server(service,host="127.0.0.1",port=8765):
     return server
 
 
+def serve_data(root, host="127.0.0.1", port=8765, on_ready=None):
+    """Acquire instance ownership before opening or migrating its database."""
+    from pathlib import Path
+    from .instance_lock import instance_lock
+    from .service import Service
+    root=Path(root).resolve()
+    root.mkdir(parents=True,exist_ok=True)
+    with instance_lock(root / "studio.instance.lock"):
+        _serve_locked(Service(root),host,port,on_ready)
+
+
 def serve(service, host="127.0.0.1", port=8765, on_ready=None):
     from .instance_lock import instance_lock
     with instance_lock(service.root / "studio.instance.lock"):

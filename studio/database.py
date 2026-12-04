@@ -37,6 +37,8 @@ class Store(BatchStore, QuestionMemory):
             con.close()
 
     def init(self):
+        from .publication_schema import backup_before_publication_migration
+        backup_before_publication_migration(self.path)
         with self.db() as c:
             c.execute("PRAGMA journal_mode=WAL")
             c.executescript("""

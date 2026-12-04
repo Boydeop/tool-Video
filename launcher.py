@@ -20,8 +20,7 @@ import urllib.error
 import urllib.request
 import webbrowser
 
-from studio.service import Service
-from studio.webapp import serve,APP_VERSION
+from studio.webapp import serve_data,APP_VERSION
 
 URL = "http://127.0.0.1:8765"
 
@@ -85,7 +84,7 @@ def main() -> None:
 
     def worker():
         try:
-            serve(Service(folder),on_ready=lambda addr:events.put(("bound",str(addr))))
+            serve_data(folder,on_ready=lambda addr:events.put(("bound",str(addr))))
         except OSError as exc:
             # If an older copy is already running, allow opening its dashboard.
             if healthcheck():
@@ -141,6 +140,6 @@ if __name__=="__main__":
         folder=app_directory()
         folder.mkdir(parents=True,exist_ok=True)
         setup_logging(folder)
-        serve(Service(folder))
+        serve_data(folder)
     else:
         main()

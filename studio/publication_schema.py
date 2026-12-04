@@ -5,6 +5,61 @@ one physical table. Composite identity preserves even colliding legacy IDs.
 """
 
 
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+import logging
+from datetime import datetime,timezone
+import uuid
+
+from .instance_lock import instance_lock
+
+
+def _legacy_database(connection):
+    objects=dict(connection.execute("SELECT name,type FROM sqlite_master WHERE name IN "
+                                    "('jobs','outbound_posts','publication_queue')"))
+    return 'publication_queue' not in objects and any(
+        objects.get(name)=='table' for name in ('jobs','outbound_posts'))
+
+
+def _verify_backup(path):
+    with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True)) as saved:
+        if saved.execute("PRAGMA quick_check").fetchone()[0]!="ok" or not _legacy_database(saved):
+            raise RuntimeError("Bản sao lưu trước migration không hợp lệ. Hãy giữ file và kiểm tra trước khi nâng cấp.")
+
+
+def backup_before_publication_migration(path):
+    """Capture committed WAL data before initialization changes any schema.
+
+    Each migration attempt gets a current snapshot. Earlier backups are kept.
+    An already migrated database cannot supply its original legacy snapshot.
+    """
+    path=Path(path).resolve()
+    if not path.is_file() or path.stat().st_size==0:
+        return None
+    with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=30)) as source:
+        if not _legacy_database(source):
+            return None
+        backup=path.with_name(path.stem+".pre-publication-queue.sqlite3")
+        with instance_lock(backup.with_suffix(".lock")):
+            if not _legacy_database(source):
+                return None
+            if backup.exists():
+                stamp=datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+                backup=path.with_name(path.stem+".pre-publication-queue."+stamp+"."+uuid.uuid4().hex[:8]+".sqlite3")
+            staged=backup.with_name("."+backup.name+"."+uuid.uuid4().hex+".tmp")
+            try:
+                with closing(sqlite3.connect(staged)) as destination:
+                    source.backup(destination,pages=256,sleep=.01)
+                    destination.execute("PRAGMA journal_mode=DELETE")
+                _verify_backup(staged)
+                staged.replace(backup)
+            finally:
+                staged.unlink(missing_ok=True)
+        logging.getLogger("tienghansoeasy.database").info("Pre-migration SQLite backup saved: %s",backup)
+        return backup
+
+
 def migrate_publications(connection):
     if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='publication_queue'").fetchone():
         return

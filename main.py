@@ -27,21 +27,26 @@ def main():
     s=sub.add_parser("schedule")
     s.add_argument("--video",required=True);s.add_argument("--caption",required=True)
     s.add_argument("--at",required=True)
-    args=parser.parse_args();service=Service(args.data)
+    args=parser.parse_args()
     if args.command=="serve":
-        from studio.webapp import serve
-        serve(service);return
+        from studio.webapp import serve_data
+        serve_data(args.data);return
     if args.command=="worker":
         from studio.instance_lock import instance_lock
         from contextlib import ExitStack
+        from pathlib import Path
+        root=Path(args.data).resolve()
+        root.mkdir(parents=True,exist_ok=True)
         with ExitStack() as stack:
             try:
-                stack.enter_context(instance_lock(service.root / "studio.instance.lock"))
+                stack.enter_context(instance_lock(root / "studio.instance.lock"))
             except OSError as exc:
                 parser.exit(1, str(exc) + "\n")
+            service=Service(root)
             service.store.recover_incomplete_runs()
             Scheduler(service.store).run()
         return
+    service=Service(args.data)
     if args.command=="daily": result=service.daily(count=args.count)
     elif args.command=="generate": result=service.generate(args.topic,args.level,args.count)
     elif args.command=="approve":

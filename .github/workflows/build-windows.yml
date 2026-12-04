@@ -220,9 +220,12 @@ jobs:
           make_latest: true
           generate_release_notes: false
           body: |
-            Tối ưu renderer bằng lớp tĩnh, vẽ đồng hồ theo toạ độ vùng an toàn và ghi metadata ngay khi ghép âm.
-            Tải TTS tối đa 4 luồng với file tạm riêng; lọc so trùng bằng chỉ mục ký tự.
-            Hợp nhất dữ liệu đăng bài vào publication_queue, giữ view tương thích và ID lịch cũ.
-            Tách CSS/JavaScript và xử lý HTTP; danh sách cần xử lý xếp theo giờ đăng.
-            Kiểm thử Python và HTTP smoke test trên EXE Windows trước khi phát hành.
-            Đóng Studio và sao lưu thư mục LOCALAPPDATA/TiengHanSoEasyStudio trước khi nâng cấp schema.
+            Tự sao lưu SQLite bằng Connection.backup() trước khi đổi jobs/outbound_posts thành view.
+            File studio.pre-publication-queue.sqlite3 nằm cạnh studio.sqlite3, gồm dữ liệu đã commit trong WAL.
+            Nếu thử migration lại, giữ backup cũ và tạo snapshot mới với hậu tố thời gian. Nếu backup mới lỗi thì dừng trước khi sửa schema.
+            Muốn quay lại EXE cũ: đóng mọi bản Studio, chuyển studio.sqlite3 cùng studio.sqlite3-wal/-shm hiện tại sang thư mục lưu riêng, rồi chép backup trước migration mới nhất thành studio.sqlite3.
+            Không ghép WAL/SHM của database mới vào bản khôi phục. Snapshot chỉ chứa dữ liệu tại thời điểm backup; đối soát các bài đã đăng sau đó trước khi chạy lịch trong EXE cũ.
+            Database đã chuyển schema ở build trước không tự có lại được snapshot trước migration; cần dùng bản sao lưu trước đó.
+            Gỡ chỉ mục ký tự gây chậm. Giữ bộ nhớ chống trùng, bộ lọc độ dài và kiểm tra tương đồng hiện có.
+            Dọn được file TTS tạm dạng hash.uuid.working.mp3. Khoá phiên trước khi mở/migrate database.
+            Đã chạy kiểm thử Python trên Windows và smoke test EXE đóng gói trước khi phát hành.
