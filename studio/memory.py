@@ -37,6 +37,9 @@ class QuestionMemory:
             UNIQUE(kind,digest));
           CREATE INDEX IF NOT EXISTS memory_length ON question_memory(kind,length);
           CREATE INDEX IF NOT EXISTS memory_source ON question_memory(source_id);
+          -- Clear the rebuild marker first, so older builds can recover even
+          -- if startup is interrupted while removing this derived cache.
+          DELETE FROM app_migrations WHERE name='memory_characters_v1';
           DROP TRIGGER IF EXISTS memory_index_insert;
           DROP TABLE IF EXISTS memory_characters;
           CREATE TRIGGER IF NOT EXISTS memory_no_delete BEFORE DELETE ON question_memory
@@ -45,8 +48,6 @@ class QuestionMemory:
             BEGIN SELECT RAISE(ABORT,'Question memory is append-only'); END;
         """)
         c.execute("BEGIN IMMEDIATE")
-        # Older builds must rebuild their derived index if used again.
-        c.execute("DELETE FROM app_migrations WHERE name='memory_characters_v1'")
         if c.execute("SELECT 1 FROM app_migrations WHERE name='permanent_memory_v1'").fetchone():
             return
         # Read actual content, including trash hashes and both sides of repairs.
