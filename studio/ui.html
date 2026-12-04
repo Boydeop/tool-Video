@@ -1558,13 +1558,28 @@ function updatePlatforms(){
    if(["scheduled","needs_review","cancelled"].includes(post.status)){
      const cancelling=post.status==="scheduled";
      const button=make("button",cancelling?"Huỷ lịch":"Đã kiểm tra, cho đăng lại");
+     let timeInput;
+     if(!cancelling){
+       timeInput=make("input");
+       timeInput.type="datetime-local";
+       timeInput.setAttribute("aria-label","Thời gian đăng lại theo giờ trên máy");
+       const next=new Date(Date.now()+300000);
+       timeInput.value=new Date(next.getTime()-next.getTimezoneOffset()*60000).toISOString().slice(0,16);
+       actions.append(timeInput);
+       if(!post.target_key){
+         button.disabled=true;
+         actions.append(make("small","Lịch cũ chưa gắn tài khoản. Huỷ và tạo lịch mới sau khi kiểm tra đúng Page/tài khoản."));
+       }
+     }
      button.onclick=async()=>{
        let when;
        if(!cancelling){
+         const date=new Date(timeInput.value);
+         if(!timeInput.value||!Number.isFinite(date.getTime())||date.getTime()<=Date.now()){
+           notice("Chọn thời gian đăng lại trong tương lai.","error");return;
+         }
          if(!confirm("Bạn đã kiểm tra trên nền tảng và xác nhận video này cần được đăng lại?"))return;
-         const input=prompt("Thời gian đăng ISO có múi giờ",new Date(Date.now()+300000).toISOString());
-         if(!input)return;
-         when=input;
+         when=date.toISOString();
        }
        const result=await run(()=>api("/api/publication/manage",{
          id:post.id,legacy:post.legacy===true,action:cancelling?"cancel":"retry",
@@ -1580,6 +1595,21 @@ function updatePlatforms(){
        }
      };
      actions.append(button);
+     if(post.status==="needs_review"){
+       const cancel=make("button","Đã kiểm tra, huỷ lịch");
+       cancel.onclick=async()=>{
+         if(!confirm("Bạn đã kiểm tra bài đăng trên nền tảng và muốn huỷ lịch này?"))return;
+         const result=await run(()=>api("/api/publication/manage",{
+           id:post.id,legacy:post.legacy===true,action:"cancel",confirmed:true}));
+         if(result){
+           const source=post.legacy?state.jobs:state.outbound;
+           const saved=source.find(job=>job.id===post.id);
+           if(saved)saved.status=result.status;
+           updatePlatforms();
+         }
+       };
+       actions.append(cancel);
+     }
    }
    tr.append(actions);
    rows.append(tr);

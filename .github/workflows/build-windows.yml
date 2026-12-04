@@ -84,7 +84,9 @@ jobs:
               throw 'EXE homepage HTTP smoke test failed'
             }
             $status = Invoke-RestMethod -Uri "http://127.0.0.1:8765/api/status" -TimeoutSec 5 -NoProxy
-            if ($null -eq $status.questions) { throw 'EXE /api/status smoke test failed' }
+            if ($null -eq $status.question_counts) { throw 'EXE /api/status smoke test failed' }
+            $questions = Invoke-RestMethod -Uri "http://127.0.0.1:8765/api/questions?stage=ready" -TimeoutSec 5 -NoProxy
+            if ($null -eq $questions.items -or $null -eq $questions.total) { throw 'EXE question pagination smoke test failed' }
             $random = Invoke-RestMethod -Uri "http://127.0.0.1:8765/api/topic/random" -TimeoutSec 5 -NoProxy
             if (-not $random.topic) { throw "EXE random topic endpoint failed" }
             if (-not $status.models.gemini) { throw "EXE model settings missing from status" }
@@ -141,7 +143,7 @@ jobs:
             if ($homePage.Content -notmatch 'makeSelectedVideo') {
               throw "Question bank video action missing from packaged EXE"
             }
-            if ($homePage.Content -notmatch 'autoAttempts' -or $homePage.Content -notmatch 'cleanupDrafts' -or $null -eq $status.trash_questions) {
+            if ($homePage.Content -notmatch 'autoAttempts' -or $homePage.Content -notmatch 'cleanupDrafts' -or $null -eq $status.question_counts.trash) {
               throw "Durable queue or draft cleanup controls missing"
             }
             $repairCheck = Invoke-WebRequest -Uri "http://127.0.0.1:8765/api/answers/repair" -Method Post -ContentType "application/json" -Body '{"ids":[]}' -NoProxy -SkipHttpErrorCheck

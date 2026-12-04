@@ -38,7 +38,7 @@ class ExportHTTPTests(unittest.TestCase):
                 self.fail('Queue never reached blocked checkpoint')
             try:
                 self.assertEqual(request('/api/questions/manage',{'action':'trash','ids':[ident]})['trashed'],1)
-                self.assertEqual(len(request('/api/status')['trash_questions']),1)
+                self.assertEqual(len(request('/api/questions?stage=trash')['items']),1)
                 self.assertEqual(request('/api/questions/manage',{'action':'restore','ids':[ident]})['restored'],1)
                 with patch('studio.batch_runner.BatchRunner._produce',return_value={
                         'topics':[{'blocked':True,'reason':'fixture missing credentials'}]}) as process:
@@ -48,7 +48,7 @@ class ExportHTTPTests(unittest.TestCase):
                     self.assertEqual(request('/api/autopilot/resume',{'job_id':jid})['job_id'],jid)
                     wait(jid)
                     self.assertEqual(process.call_count,2)
-                self.assertEqual(len(request('/api/status')['questions']),1)
+                self.assertEqual(len(request('/api/questions?stage=all')['items']),1)
             finally:
                 server.shutdown();server.server_close();thread.join(timeout=4)
 

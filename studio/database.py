@@ -331,6 +331,22 @@ class Store(BatchStore, QuestionMemory):
             return [dict(row) for row in c.execute(
                 "SELECT * FROM youtube_thumbnail_jobs ORDER BY updated_at DESC LIMIT 80")]
 
+    def _check_publication_conflict(self, connection, video_path, platform,
+                                    exclude_table=None, exclude_id=None):
+        active = ("scheduled", "publishing", "submitted", "published", "needs_review")
+        tables = ("outbound_posts", "jobs") if platform == "facebook" else ("outbound_posts",)
+        for table in tables:
+            query = f"SELECT 1 FROM {table} WHERE video_path=? AND status IN (?,?,?,?,?)"
+            values = [str(video_path), *active]
+            if table == "outbound_posts":
+                query += " AND platform=?"
+                values.append(platform)
+            if table == exclude_table:
+                query += " AND id!=?"
+                values.append(exclude_id)
+            if connection.execute(query, values).fetchone():
+                raise ValueError("Video đã có lịch hoặc bài đăng cần kiểm tra trên " + platform + ".")
+
     def schedule_outbound(self,video_path,platform,title,caption,when,
                           public_url="",privacy="private"):
         return self.schedule_outbound_batch(video_path,[platform],title,caption,when,
@@ -353,12 +369,27 @@ class Store(BatchStore, QuestionMemory):
         jobs={p:uuid.uuid4().hex for p in platforms}
         with self._lock,self.db(immediate=True) as c:
             for platform,jid in jobs.items():
-                if c.execute("SELECT 1 FROM outbound_posts WHERE video_path=? AND platform=?",
-                             (str(path),platform)).fetchone():
-                    raise ValueError("MP4 đã được lên lịch trên "+platform+"; kiểm tra danh sách lịch.")
-                if platform=="facebook" and c.execute(
-                    "SELECT 1 FROM jobs WHERE video_path=? AND status!='cancelled'",(str(path),)).fetchone():
-                    raise ValueError("MP4 đã có lịch Facebook cũ; kiểm tra danh sách lịch.")
+                existing = c.execute("SELECT * FROM outbound_posts WHERE video_path=? AND platform=?",
+                                     (str(path), platform)).fetchone()
+                if existing and existing["status"] != "cancelled":
+                    raise ValueError("MP4 đã được lên lịch trên " + platform + "; kiểm tra danh sách lịch.")
+                self._check_publication_conflict(c, path, platform)
+                if existing:
+                    target = (targets or {}).get(platform, "")
+                    if not target:
+                        raise ValueError("Cần kết nối và xác nhận tài khoản trước khi tạo lại lịch đã huỷ.")
+                    c.execute("INSERT INTO audit(created_at,kind,detail) VALUES(?,?,?)",
+                              (utcnow(), "publication_replaced_cancelled", json.dumps({
+                                  "id": existing["id"], "platform": platform,
+                                  "previous_target": existing["target_key"],
+                                  "previous_publish_at": existing["publish_at"]})))
+                    c.execute("""UPDATE outbound_posts SET title=?,caption=?,publish_at=?,public_url=?,
+                              privacy=?,status='scheduled',updated_at=?,target_key=?,remote_id='',error=''
+                              WHERE id=? AND status='cancelled'""",
+                              (title,caption,point.astimezone(timezone.utc).isoformat(),public_url,
+                               privacy,utcnow(),target,existing["id"]))
+                    jobs[platform] = existing["id"]
+                    continue
                 c.execute("""INSERT INTO outbound_posts
                   (id,video_path,platform,title,caption,publish_at,public_url,privacy,status,created_at,updated_at,target_key)
                   VALUES(?,?,?,?,?,?,?,?,'scheduled',?,?,?)""",
@@ -707,12 +738,7 @@ class Store(BatchStore, QuestionMemory):
             raise ValueError("Không tìm thấy video MP4.")
         jid=uuid.uuid4().hex
         with self._lock, self.db(immediate=True) as c:
-            if c.execute("SELECT 1 FROM outbound_posts WHERE video_path=? AND platform='facebook' AND status!='cancelled'",(str(path),)).fetchone():
-                raise ValueError("Video đã có lịch Facebook trong hàng đợi đa nền tảng.")
-            existing=c.execute("SELECT 1 FROM jobs WHERE video_path=? AND status IN ('scheduled','publishing','submitted','published','needs_review')",
-                               (str(path),)).fetchone()
-            if existing:
-                raise ValueError("Video đã được lên lịch hoặc đã gửi Meta; kiểm tra lịch sử trước khi đặt lại.")
+            self._check_publication_conflict(c, path, "facebook")
             c.execute("""INSERT INTO jobs(id,video_path,caption,scheduled_at,status,created_at,updated_at,title,target_key)
                          VALUES(?,?,?,?,'scheduled',?,?,?,?)""",
                       (jid,str(path),caption[:2000],run_at.astimezone(timezone.utc).isoformat(),
@@ -758,13 +784,19 @@ class Store(BatchStore, QuestionMemory):
             row = c.execute(f"SELECT * FROM {table} WHERE id=?", (jid,)).fetchone()
             if row is None:
                 raise ValueError("Không tìm thấy lịch đăng.")
-            allowed = ("scheduled",) if action == "cancel" else ("needs_review", "cancelled")
+            allowed = ("scheduled", "needs_review") if action == "cancel" else ("needs_review", "cancelled")
+            if action == "cancel" and row["status"] == "needs_review" and confirmed is not True:
+                raise ValueError("Cần xác nhận đã kiểm tra nền tảng trước khi huỷ lịch chưa rõ kết quả.")
             if row["status"] not in allowed:
                 raise ValueError("Lịch đang xử lý hoặc đã gửi lên nền tảng.")
             if action == "cancel":
                 c.execute(f"UPDATE {table} SET status='cancelled',updated_at=? WHERE id=?",
                           (utcnow(), jid))
             else:
+                if not row["target_key"]:
+                    raise ValueError("Lịch cũ chưa gắn tài khoản. Huỷ lịch và tạo lịch mới sau khi xác nhận đúng Page/tài khoản.")
+                platform = "facebook" if legacy else row["platform"]
+                self._check_publication_conflict(c, row["video_path"], platform, table, jid)
                 c.execute(f"UPDATE {table} SET status='scheduled',{time_column}=?,"
                           "remote_id='',error='',updated_at=? WHERE id=?",
                           (point.astimezone(timezone.utc).isoformat(), utcnow(), jid))

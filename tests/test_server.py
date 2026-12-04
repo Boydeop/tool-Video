@@ -31,7 +31,9 @@ class LocalServerTests(unittest.TestCase):
                         self.assertEqual(json.load(r)["status"],"ok")
                     with urllib.request.urlopen(f"http://{host}:{port}/api/status",timeout=3) as r:
                         data=json.load(r)
-                        self.assertIn("questions",data)
+                        self.assertIn("question_counts",data)
+                        self.assertNotIn("questions",data)
+                        self.assertNotIn("trash_questions",data)
                         self.assertIn("providers",data)
             finally:
                 server.shutdown()

@@ -214,8 +214,6 @@ def create_server(service, host="127.0.0.1", port=8765):
                         "version": APP_VERSION,
                         "topics_count": len(TOPICS),
                         "upcoming_events": service.upcoming_events(),
-                        "questions": service.store.list_questions(limit=500),
-                        "trash_questions":service.store.list_questions(limit=500,trash=True),
                         "batches": service.store.list_batches(limit=120),
                         "production_runs": service.store.list_production_runs(limit=40),
                         "outbound_posts": service.store.list_outbound(limit=100),
@@ -273,6 +271,10 @@ def create_server(service, host="127.0.0.1", port=8765):
 
             finally:
                 _MEDIA_REQUEST.reset(request_token)
+
+        def require_idle(self):
+            if export_queue.is_running():
+                raise ValueError("Chờ hoặc tạm dừng sản xuất trước khi thao tác.")
 
         def do_POST(self):
             if not self._check_origin():
@@ -350,8 +352,7 @@ def create_server(service, host="127.0.0.1", port=8765):
                     service.approve_questions(ids, status=status)
                     result = {"updated": len(ids), "status": status}
                 elif route == "/api/voice/test":
-                    if export_queue.is_running():
-                        raise ValueError("Chờ hoặc tạm dừng sản xuất trước khi thao tác.")
+                    self.require_idle()
                     language=str(raw.get("language",""))
                     engine=str(raw.get("engine","auto"))
                     testfile=service.test_voice(language,engine)
@@ -384,8 +385,7 @@ def create_server(service, host="127.0.0.1", port=8765):
                 elif route == "/api/seo":
                     result=service.seo_video(str(raw.get("video_name","")))
                 elif route == "/api/preview/clip":
-                    if export_queue.is_running():
-                        raise ValueError("Chờ hoặc tạm dừng sản xuất trước khi thao tác.")
+                    self.require_idle()
                     name=service.preview_motion(str(raw.get("id","")),str(raw.get("theme","hanji")),
                         with_voice=raw.get("with_voice") is True,
                         voice_engine=str(raw.get("voice_engine","auto")))
@@ -395,7 +395,7 @@ def create_server(service, host="127.0.0.1", port=8765):
                 elif route == "/api/autopilot/resume":
                     result=export_queue.resume_autopilot(str(raw.get('job_id','')))
                 elif route == "/api/questions/manage":
-                    if export_queue.is_running():raise ValueError('Chờ hoặc tạm dừng sản xuất trước khi dọn bản nháp')
+                    self.require_idle()
                     action=raw.get('action')
                     if action=='trash':result=service.store.trash_questions(raw.get('ids'))
                     elif action=='cleanup':result=service.store.trash_questions(cleanup=True)
@@ -405,21 +405,18 @@ def create_server(service, host="127.0.0.1", port=8765):
                 elif route == "/api/autopilot/cancel":
                     result=export_queue.cancel_autopilot(str(raw.get("job_id","")))
                 elif route == "/api/qa/verify_pending":
-                    if export_queue.is_running():
-                        raise ValueError("Không kiểm tra cùng lúc sản xuất hàng loạt.")
+                    self.require_idle()
                     result=service.verify_pending_questions(
                         int(raw.get("limit",8)),mode=str(raw.get("mode","strict")))
                 elif route == "/api/krdict/test":
                     from .krdict import KRDict
                     result=KRDict(service.store).test_connection()
                 elif route == "/api/thumbnails/legacy":
-                    if export_queue.is_running():
-                        raise ValueError("Đang dựng video, không tạo thumbnail cũ.")
+                    self.require_idle()
                     result=service.generate_legacy_thumbnails(
                         int(raw.get("limit",20)),str(raw.get("theme","hanji")))
                 elif route == "/api/cache/clear":
-                    if export_queue.is_running():
-                        raise ValueError("Không thể dọn cache khi đang sản xuất video.")
+                    self.require_idle()
                     days=int(raw.get("older_than_days",0))
                     if raw.get("confirmed") is not True:
                         raise ValueError("Bạn phải xác nhận xóa cache.")
@@ -458,8 +455,7 @@ def create_server(service, host="127.0.0.1", port=8765):
                 elif route == "/api/answers/repair":
                     result=export_queue.start_repair(raw.get('ids'))
                 elif route == "/api/answers/save":
-                    if export_queue.is_running():
-                        raise ValueError("Chờ hoặc tạm dừng sản xuất trước khi thao tác.")
+                    self.require_idle()
                     result=service.edit_answer_details(str(raw.get("id","")),
                            raw.get("details",{}))
                 elif route == "/api/videos/metadata/inspect":
@@ -467,8 +463,7 @@ def create_server(service, host="127.0.0.1", port=8765):
                 elif route == "/api/videos/metadata/repair_bulk":
                     if raw.get("confirmed") is not True:
                         raise ValueError("Cần xác nhận trước khi sửa MP4 cũ.")
-                    if export_queue.is_running():
-                        raise ValueError("Đang có lượt render; không sửa MP4 lúc này.")
+                    self.require_idle()
                     result=service.repair_legacy_video_metadata(int(raw.get("limit",20)))
                 elif route == "/api/videos/metadata":
                     result=service.overwrite_video_metadata(str(raw.get("video_name","")))

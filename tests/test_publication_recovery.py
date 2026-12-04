@@ -18,7 +18,8 @@ class RecoveryTests(unittest.TestCase):
             video.write_bytes(b'video')
             store = Store(root / 'store.sqlite3')
             when = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
-            jid = store.schedule_outbound(video, 'youtube', 'Title', 'Caption', when)
+            jid = store.schedule_outbound_batch(video, ['youtube'], 'Title', 'Caption', when,
+                                                targets={'youtube':'bound-account'})['youtube']
             store.manage_publication(jid, 'cancel')
             with self.assertRaises(ValueError):
                 store.manage_publication(jid, 'retry', when=when)
