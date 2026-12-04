@@ -1,3 +1,4 @@
+from contextlib import closing
 """Regressions reproduced by the v1.5 audit; no live credentials."""
 from pathlib import Path
 import tempfile
@@ -96,7 +97,7 @@ class BoundPublishingTests(unittest.TestCase):
             root=Path(tmp);video=root/'v.mp4';video.write_bytes(b'test')
             import sqlite3
             path=root/'studio.sqlite3'
-            with sqlite3.connect(path) as c:
+            with closing(sqlite3.connect(path)) as c, c:
                 c.execute("""CREATE TABLE jobs(id TEXT PRIMARY KEY,video_path TEXT NOT NULL,
                     caption TEXT NOT NULL,scheduled_at TEXT NOT NULL,status TEXT NOT NULL,
                     remote_id TEXT,error TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL)""")

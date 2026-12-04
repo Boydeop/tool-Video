@@ -1,3 +1,4 @@
+from contextlib import closing
 import sqlite3
 import tempfile
 import unittest
@@ -10,7 +11,7 @@ class PublicationMigrationTests(unittest.TestCase):
     def test_legacy_ids_accounts_and_history_survive_atomic_migration_and_reopen(self):
         with tempfile.TemporaryDirectory() as folder:
             path=Path(folder)/'studio.sqlite3'
-            with sqlite3.connect(path) as c:
+            with closing(sqlite3.connect(path)) as c, c:
                 c.executescript("""
                     CREATE TABLE jobs(id TEXT PRIMARY KEY,video_path TEXT NOT NULL,
                       caption TEXT NOT NULL,scheduled_at TEXT NOT NULL,status TEXT NOT NULL,
