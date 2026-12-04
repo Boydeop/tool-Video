@@ -4,6 +4,7 @@ A content reviewer should check all meanings and Revised Romanization.
 Credentials remain in user's local key store and never go to the browser.
 """
 import json
+from .json_response import parse_json_response
 from dataclasses import replace
 from .ai import post, ProviderError, response_text
 from .keys import next_key
@@ -46,7 +47,7 @@ def suggest(quiz:Quiz,providers=("gemini","groq","openrouter")):
                     "messages":[{"role":"user","content":prompt}]},
                     {"Authorization":"Bearer "+key})
                 response=response_text(provider,result)
-            data=json.loads(response)
+            data=parse_json_response(response)
             if not isinstance(data,dict):raise ValueError("AI details must be a JSON object")
             fields={}
             for key in DETAIL_KEYS:

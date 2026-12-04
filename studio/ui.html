@@ -439,7 +439,7 @@ YOUR_KRDICT_API_KEY</div></details>
         <input id="crossUrl" type="url" placeholder="https://media.example.com/video.mp4"></div>
     </div>
     <div class="actions"><button class="btn" id="crossSchedule">Lên lịch các nền tảng đã chọn</button><button class="btn secondary" id="crossPublishNow">Đăng ngay các nền tảng đã chọn</button></div>
-    <div class="tablewrap"><table class="table"><thead><tr><th>Nền tảng</th><th>Video</th><th>Thời gian</th><th>Trạng thái</th></tr></thead>
+    <div class="tablewrap"><table class="table"><thead><tr><th>Nền tảng</th><th>Video</th><th>Thời gian</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
       <tbody id="crossJobs"></tbody></table></div>
   </div>
 
@@ -576,7 +576,7 @@ async function createQuestions(daily){
      $("questionFilter").value="draft";
      if(response.batch_id)$("batchFilter").value=response.batch_id;
      state.questionPage=1;
-     renderQuestions();
+     await loadQuestionPage();
      showPanel("questions");$("manualWorkspace").open=true;
      notice("Đã tạo "+response.accepted.length+" câu nháp. Hãy xem và duyệt đáp án trước khi xuất video.","success");
    }else if(response.skipped){notice("Chủ đề của hôm nay đã được tạo. Bạn vẫn có thể dùng nút tạo câu hỏi ngẫu nhiên.")}
@@ -604,6 +604,9 @@ function selectedForApproval(){
           ["draft","rejected","auto_approved"].includes(q.status)&&hasDictionaryEvidence(q)).map(q=>q.id);
 }
 function updateSelection(){
+ for(const id of ["previewMotion","testVietnamese","testKorean","saveAnswerEditor"]){
+   $(id).disabled=state.busy||state.activeRender;
+ }
  $("autoStart").disabled=state.busy||state.activeRender;
  $("cacheClear").disabled=state.busy||state.activeRender;
  const ids=state.selection,approved=selectedApproved().length;
@@ -611,7 +614,7 @@ function updateSelection(){
  $("trashSelected").disabled=state.busy||state.activeRender||trash||ids.size===0;
  $("restoreSelected").disabled=state.busy||state.activeRender||!trash||ids.size===0;
  $("restoreSelected").style.display=trash?"inline-flex":"none";
- $("emptyTrash").disabled=state.busy||state.activeRender||state.trash.length===0;
+ $("emptyTrash").disabled=state.busy||state.activeRender||!state.questionCounts?.trash;
  $("emptyTrash").style.display=trash?"inline-flex":"none";
  $("repairSelected").disabled=state.busy||state.activeRender||trash;
  $("cleanupDrafts").disabled=state.busy||state.activeRender;
@@ -625,12 +628,35 @@ function updateSelection(){
 
 
 }
-function filteredQuestions(){
+let questionRequest=0;
+async function loadQuestionPage(page=state.questionPage,pageSize=20){
+ const request=++questionRequest;
  const stage=$("questionFilter").value,batch=$("batchFilter").value;
- const source=stage==="trash"?state.trash:state.questions;
- return source.filter(q=>(stage==="trash"||stage==="all"||q.status===stage||
-                      (stage==="ready"&&["approved","auto_approved"].includes(q.status)))&&
-               (batch==="all"||(q.batch_id||"legacy")===batch));
+ try{
+   const query=new URLSearchParams({stage,batch,page:String(page),page_size:String(pageSize)});
+   for(const id of state.selection)query.append("selected",id);
+   const result=await api("/api/questions?"+query);
+   if(request!==questionRequest)return;
+   const retained=result.selected||[];
+   state.selection=new Set(retained.map(q=>q.id));
+   state.questions=[...new Map([...retained,...result.items].map(q=>[q.id,q])).values()];
+   state.questionItems=result.items;
+   state.questionPage=result.page;
+   state.questionPages=result.pages;
+   state.questionTotal=result.total;
+   state.questionCounts=result.counts;
+   $("statQuestions").textContent=result.counts.drafts;
+   $("statApproved").textContent=result.counts.ready;
+   $("draftSummary").textContent=result.counts.drafts+" bản nháp";
+   $("openTrash").textContent="Thùng rác ("+result.counts.trash+")";
+   renderQuestions();
+   return result;
+ }catch(error){
+   if(request===questionRequest)notice("Không tải được câu hỏi: "+error.message,"error");
+ }
+}
+function filteredQuestions(){
+ return state.questionItems||[];
 }
 function renderBatches(){
  const sel=$("batchFilter"),previous=sel.value;
@@ -644,10 +670,8 @@ function renderBatches(){
 }
 function renderQuestions(){
  const rows=$("questionRows");rows.replaceChildren();
- const all=filteredQuestions(),pageSize=20;
- const maxPage=Math.max(1,Math.ceil(all.length/pageSize));
- state.questionPage=Math.max(1,Math.min(state.questionPage,maxPage));
- const display=all.slice((state.questionPage-1)*pageSize,state.questionPage*pageSize);
+ const display=filteredQuestions();
+ const maxPage=state.questionPages||1;
  $("emptyQuestions").style.display=display.length?"none":"block";
  $("emptyQuestions").querySelector("strong").textContent=
    state.questions.length?"Không có câu ở trạng thái/lô này":"Chưa có câu hỏi";
@@ -735,7 +759,7 @@ function renderQuestions(){
    tr.append(clueCell,answerCell,detailsCell);
    rows.append(tr);
  }
- $("questionPageInfo").textContent="Trang "+state.questionPage+" / "+maxPage+" · "+all.length+" câu";
+ $("questionPageInfo").textContent="Trang "+state.questionPage+" / "+maxPage+" · "+(state.questionTotal||0)+" câu";
  $("prevQuestions").disabled=state.questionPage<=1;
  $("nextQuestions").disabled=state.questionPage>=maxPage;
  updateSelection();
@@ -767,6 +791,7 @@ function openAnswerEditor(id){
 }
 $("closeAnswerEditor").addEventListener("click",()=>{$("answerEditor").style.display="none";state.editingQuestion=null});
 $("saveAnswerEditor").addEventListener("click",async()=>{
+ if(state.activeRender){notice("Chờ hoặc tạm dừng sản xuất trước khi lưu đáp án.","error");return}
  if(!state.editingQuestion)return;
  const details={};
  ANSWER_FIELDS.forEach(key=>{
@@ -783,13 +808,13 @@ $("saveAnswerEditor").addEventListener("click",async()=>{
    await loadStatus();notice("Đã lưu 4 đáp án. Hãy duyệt lại nội dung.","success");
  }
 });
-$("questionFilter").addEventListener("change",()=>{state.questionPage=1;state.selection.clear();renderQuestions()});
-$("batchFilter").addEventListener("change",()=>{state.questionPage=1;state.selection.clear();renderQuestions()});
-$("prevQuestions").addEventListener("click",()=>{state.questionPage--;renderQuestions()});
-$("nextQuestions").addEventListener("click",()=>{state.questionPage++;renderQuestions()});
+$("questionFilter").addEventListener("change",()=>{state.questionPage=1;state.selection.clear();loadQuestionPage()});
+$("batchFilter").addEventListener("change",()=>{state.questionPage=1;state.selection.clear();loadQuestionPage()});
+$("prevQuestions").addEventListener("click",()=>{loadQuestionPage(state.questionPage-1)});
+$("nextQuestions").addEventListener("click",()=>{loadQuestionPage(state.questionPage+1)});
 function openDrafts(stage="ready"){
  $("manualWorkspace").open=true;$("questionFilter").value=stage;state.selection.clear();
- state.questionPage=1;renderQuestions();$("manualWorkspace").scrollIntoView({behavior:"smooth",block:"start"});
+ state.questionPage=1;loadQuestionPage();$("manualWorkspace").scrollIntoView({behavior:"smooth",block:"start"});
 }
 $("openDraftBank").addEventListener("click",()=>openDrafts());
 $("openTrash").addEventListener("click",()=>openDrafts("trash"));
@@ -807,17 +832,21 @@ $("trashSelected").addEventListener("click",()=>manageDrafts("trash"));
 $("cleanupDrafts").addEventListener("click",()=>manageDrafts("cleanup"));
 $("restoreSelected").addEventListener("click",()=>manageDrafts("restore"));
 $("emptyTrash").addEventListener("click",()=>manageDrafts("purge"));
-function selectStage(stage){
+async function selectStage(stage){
  $("questionFilter").value=stage;
- const matches=filteredQuestions().filter(q=>q.status===stage);
- state.selection=new Set(matches.slice(0,30).map(q=>q.id));
- state.questionPage=1;renderQuestions();
+ state.selection.clear();
+ const result=await loadQuestionPage(1,30);
+ if(!result)return;
+ state.selection=new Set(result.items.filter(q=>q.status===stage).map(q=>q.id));
+ await loadQuestionPage(1);
 }
-function selectReadyQuestions(){
+async function selectReadyQuestions(){
  $("questionFilter").value="ready";
- state.selection=new Set(filteredQuestions().filter(q=>["approved","auto_approved"].includes(q.status))
-                         .slice(0,120).map(q=>q.id));
- state.questionPage=1;renderQuestions();
+ state.selection.clear();
+ const result=await loadQuestionPage(1,120);
+ if(!result)return;
+ state.selection=new Set(result.items.map(q=>q.id));
+ await loadQuestionPage(1);
 }
 $("selectApproved").addEventListener("change",()=>{
  const action=$("selectApproved").value;
@@ -886,7 +915,7 @@ async function startExport(batch){
        }
        state.selection.clear();
        await loadStatus();
-       $("questionFilter").value="ready";state.questionPage=1;renderQuestions();
+       $("questionFilter").value="ready";state.questionPage=1;await loadQuestionPage();
        if(created.length)$("crossVideo").value=state.lastVideo;
        notice(report.status==="completed"?
          "Đã xuất thành công "+created.length+" MP4.":
@@ -905,6 +934,7 @@ $("voice").addEventListener("change",()=>{
  $("voicePreview").style.display="none";
 });
 async function testVoice(language){
+ if(state.activeRender){notice("Chờ hoặc tạm dừng sản xuất trước khi thử giọng.","error");return}
  const engine=$("voiceEngine").value;
  $("voiceStatus").textContent="Đang thử giọng "+(language==="vi"?"tiếng Việt":"tiếng Hàn")+"…";
  const result=await run(()=>api("/api/voice/test",{language,engine}));
@@ -1279,6 +1309,7 @@ $("previewBefore").addEventListener("click",()=>previewFrame(false));
 $("previewAfter").addEventListener("click",()=>previewFrame(true));
 
 $("previewMotion").addEventListener("click",async()=>{
+ if(state.activeRender){notice("Chờ hoặc tạm dừng sản xuất trước khi xem thử.","error");return}
  const q=state.questions.find(x=>state.selection.has(x.id))||state.questions[0];
  if(!q){notice("Chọn câu hỏi trước khi xem preview động.");return}
  if(!await saveProduction())return;
@@ -1510,7 +1541,7 @@ function updatePlatforms(){
  $("igStatus").textContent=ig.connected?"Đã xác minh: "+(ig.username||ig.ig_id):"Chưa kết nối";
  $("igInfo").textContent=ig.note||"Cần Instagram Professional và URL video công khai";
  const rows=$("crossJobs");rows.replaceChildren();
- const posts=[...(state.outbound||[]),...(state.jobs||[]).map(job=>({...job,platform:"facebook",publish_at:job.scheduled_at}))];
+ const posts=[...(state.outbound||[]),...(state.jobs||[]).map(job=>({...job,legacy:true,platform:"facebook",publish_at:job.scheduled_at}))];
  posts.sort((a,b)=>new Date(b.publish_at)-new Date(a.publish_at));
  for(const post of posts){
    const tr=make("tr");
@@ -1523,6 +1554,34 @@ function updatePlatforms(){
    tr.append(make("td",post.platform),make("td",post.video_path.split(/[\\/]/).pop()),
              make("td",new Date(post.publish_at).toLocaleString("vi-VN")),
              make("td",post.status+coverState+(post.error?" · "+post.error:"")));
+   const actions=make("td");
+   if(["scheduled","needs_review","cancelled"].includes(post.status)){
+     const cancelling=post.status==="scheduled";
+     const button=make("button",cancelling?"Huỷ lịch":"Đã kiểm tra, cho đăng lại");
+     button.onclick=async()=>{
+       let when;
+       if(!cancelling){
+         if(!confirm("Bạn đã kiểm tra trên nền tảng và xác nhận video này cần được đăng lại?"))return;
+         const input=prompt("Thời gian đăng ISO có múi giờ",new Date(Date.now()+300000).toISOString());
+         if(!input)return;
+         when=input;
+       }
+       const result=await run(()=>api("/api/publication/manage",{
+         id:post.id,legacy:post.legacy===true,action:cancelling?"cancel":"retry",
+         confirmed:!cancelling,when}));
+       if(result){
+         const source=post.legacy?state.jobs:state.outbound;
+         const saved=source.find(job=>job.id===post.id);
+         if(saved){
+           saved.status=result.status;
+           if(when)saved[post.legacy?"scheduled_at":"publish_at"]=when;
+         }
+         updatePlatforms();
+       }
+     };
+     actions.append(button);
+   }
+   tr.append(actions);
    rows.append(tr);
  }
 }
@@ -1668,7 +1727,7 @@ $("generateOldThumbnails").addEventListener("click",async()=>{
 });
 async function loadStatus(){
  const data=await api("/api/status");
- state.questions=data.questions||[];state.trash=data.trash_questions||[];state.batches=data.batches||[];
+ state.batches=data.batches||[];
  const memory=data.question_memory||{};
  $("memorySummary").textContent=Number(memory.questions_seen||0)+" câu đã nhớ · "+Number(memory.prompts||0)+" cách hỏi · "+Number(memory.answers||0)+" đáp án";
  state.productionRuns=data.production_runs||[];state.outbound=data.outbound_posts||[];
@@ -1679,11 +1738,8 @@ async function loadStatus(){
  state.production=data.production||{};state.facebook=data.facebook||{};
  state.providers=data.providers||{};
  state.models=data.models||{};
- const validIds=new Set(state.questions.map(q=>q.id));
- state.selection=new Set([...state.selection].filter(id=>validIds.has(id)));
- $("statQuestions").textContent=state.questions.filter(q=>q.status!=="rendered").length;
- $("statApproved").textContent=state.questions.filter(q=>q.status==="approved"||
-                        q.status==="auto_approved").length;
+
+
  $("statVideos").textContent=state.videos.length;
  $("statKeys").textContent=["gemini","groq","openrouter"].reduce(
    (sum,p)=>sum+(state.providers[p]?.keys||0),0);
@@ -1691,10 +1747,10 @@ async function loadStatus(){
    $("key"+p.charAt(0).toUpperCase()+p.slice(1)).textContent=(state.providers[p]||{}).keys||0;
  }
  $("setupTip").style.display=Number($("statKeys").textContent)?"none":"block";
- $("draftSummary").textContent=state.questions.filter(q=>q.status!=="rendered").length+" bản nháp";
- $("openTrash").textContent="Thùng rác ("+state.trash.length+")";
+
  renderBatches();renderQuestions();renderVideos();updateModelPanel();
  updateProductionPanel();updateFacebookPanel();updateAutopilotHistory();updatePlatforms();updateMaintenance(data.cache);renderUpcomingEvents();
+ await loadQuestionPage();
 }
 $("memoryImport").addEventListener("click",()=>run(async()=>{
  const file=$("memoryFile").files[0];

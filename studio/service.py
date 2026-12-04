@@ -10,6 +10,8 @@ from functools import wraps
 from contextvars import ContextVar
 from contextlib import contextmanager
 
+_MEDIA_REQUEST=ContextVar("media_request",default=False)
+
 _PRODUCTION=ContextVar("production_task",default=None)
 
 from .ai import fallback,ai_progress
@@ -25,7 +27,7 @@ def media_operation(method):
     """Exclude cleanup/metadata/preview while media files are being written."""
     @wraps(method)
     def guarded(self,*args,**kwargs):
-        if not self._media_lock.acquire(blocking=False):
+        if not self._media_lock.acquire(blocking=not _MEDIA_REQUEST.get()):
             raise ValueError("Đang xử lý video hoặc giọng đọc. Hãy chờ tác vụ hiện tại hoàn thành.")
         try:
             return method(self,*args,**kwargs)

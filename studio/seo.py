@@ -4,6 +4,7 @@ AI text is always a draft for human review; never automatically scheduled.
 """
 from __future__ import annotations
 import json
+from .json_response import parse_json_response
 import re
 from .ai import post,ProviderError,response_text
 from .keys import next_key
@@ -40,11 +41,7 @@ def draft(questions,providers=("gemini","groq","openrouter")):
                     "messages":[{"role":"user","content":prompt}]},
                     {"Authorization":"Bearer "+key})
                 text=response_text(provider,result)
-            try:payload=json.loads(text)
-            except ValueError:
-                obj=re.search(r"\{[\s\S]*\}",text)
-                if not obj:raise ValueError("AI did not return JSON")
-                payload=json.loads(obj.group())
+            payload=parse_json_response(text, allow_surrounding_text=True)
             if not isinstance(payload,dict):raise ValueError("AI SEO must be an object")
             title=str(payload.get("title") or "").strip()[:95]
             description=str(payload.get("description") or "").strip()[:950]

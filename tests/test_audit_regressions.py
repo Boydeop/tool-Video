@@ -245,7 +245,13 @@ class PipelineAuditTests(unittest.TestCase):
             thread=threading.Thread(target=writer);thread.start()
             try:
                 self.assertTrue(entered.wait(2))
-                with self.assertRaisesRegex(ValueError,'Đang xử lý'):service.clear_cache()
+                from studio.service import _MEDIA_REQUEST
+                token = _MEDIA_REQUEST.set(True)
+                try:
+                    with self.assertRaisesRegex(ValueError,'Đang xử lý'):
+                        service.clear_cache()
+                finally:
+                    _MEDIA_REQUEST.reset(token)
             finally:release.set();thread.join(5)
 
     def test_queue_history_is_bounded_and_elapsed_stops(self):

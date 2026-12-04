@@ -105,6 +105,8 @@ def create_server(service, host="127.0.0.1", port=8765):
             if not self._check_origin():
                 return
             url = urlsplit(self.path)
+            from .service import _MEDIA_REQUEST
+            request_token = _MEDIA_REQUEST.set(True)
             try:
                 if url.path == "/api/facebook/oauth/callback":
                     try:
@@ -196,6 +198,17 @@ def create_server(service, host="127.0.0.1", port=8765):
                 elif url.path == "/api/models":
                     params = parse_qs(url.query)
                     self.respond(200, list_models(params.get("provider", [""])[0]))
+                elif url.path == "/api/questions":
+                    params = parse_qs(url.query)
+                    result = service.store.question_page(
+                        stage=params.get("stage", ["ready"])[0],
+                        page=int(params.get("page", ["1"])[0]),
+                        page_size=int(params.get("page_size", ["20"])[0]),
+                        batch=params.get("batch", ["all"])[0])
+                    result["selected"] = service.store.list_questions(
+                        ids=params.get("selected", []), limit=500,
+                        trash=params.get("stage", ["ready"])[0] == "trash")
+                    self.respond(200, result)
                 elif url.path == "/api/status":
                     self.respond(200, {
                         "version": APP_VERSION,
@@ -210,6 +223,7 @@ def create_server(service, host="127.0.0.1", port=8765):
                         "cache": service.cache_stats(),
                         "youtube":youtube.status(),"instagram":instagram.status(),
                         "total_questions":service.store.count_questions(),
+                        "question_counts":service.store.question_counts(),
                         "question_memory":service.store.memory_stats(),
                         "production": service.production.settings(),
                         "facebook": page_status(),
@@ -257,6 +271,9 @@ def create_server(service, host="127.0.0.1", port=8765):
                 LOGGER.exception("GET request failed")
                 self.respond(500, {"error": "Lỗi máy chủ. Xem studio.log."})
 
+            finally:
+                _MEDIA_REQUEST.reset(request_token)
+
         def do_POST(self):
             if not self._check_origin():
                 return
@@ -267,7 +284,7 @@ def create_server(service, host="127.0.0.1", port=8765):
                       "/api/production/settings", "/api/production/choose", "/api/logo/upload",
                       "/api/facebook/connect", "/api/facebook/disconnect", "/api/seo",
                       "/api/facebook/oauth/configure", "/api/facebook/oauth/start", "/api/facebook/oauth/select",
-                      "/api/platforms/schedule",
+                      "/api/platforms/schedule", "/api/publication/manage",
                       "/api/render/batch", "/api/preview/clip", "/api/render/start",
                       "/api/answers/enrich", "/api/answers/save", "/api/answers/repair", "/api/videos/metadata",
                       "/api/videos/metadata/inspect", "/api/videos/metadata/repair_bulk",
@@ -280,6 +297,8 @@ def create_server(service, host="127.0.0.1", port=8765):
             if route not in routes:
                 self.respond(404, {"error": "Không tìm thấy chức năng."})
                 return
+            from .service import _MEDIA_REQUEST
+            request_token = _MEDIA_REQUEST.set(True)
             try:
                 if self.headers.get_content_type()!='application/json':
                     raise ValueError("Chỉ nhận Content-Type application/json.")
@@ -293,7 +312,12 @@ def create_server(service, host="127.0.0.1", port=8765):
                 raw = json.loads(self.rfile.read(length))
                 if not isinstance(raw, dict):
                     raise ValueError("Dữ liệu phải ở định dạng JSON.")
-                if route == '/api/memory/import':
+                if route == "/api/publication/manage":
+                    result = service.store.manage_publication(
+                        str(raw.get("id", "")), str(raw.get("action", "")),
+                        legacy=raw.get("legacy") is True, when=raw.get("when"),
+                        confirmed=raw.get("confirmed") is True)
+                elif route == '/api/memory/import':
                     import tempfile
                     text=raw.get('text')
                     if not isinstance(text,str) or len(text.encode('utf-8'))>8_000_000:
@@ -326,6 +350,8 @@ def create_server(service, host="127.0.0.1", port=8765):
                     service.approve_questions(ids, status=status)
                     result = {"updated": len(ids), "status": status}
                 elif route == "/api/voice/test":
+                    if export_queue.is_running():
+                        raise ValueError("Chờ hoặc tạm dừng sản xuất trước khi thao tác.")
                     language=str(raw.get("language",""))
                     engine=str(raw.get("engine","auto"))
                     testfile=service.test_voice(language,engine)
@@ -358,6 +384,8 @@ def create_server(service, host="127.0.0.1", port=8765):
                 elif route == "/api/seo":
                     result=service.seo_video(str(raw.get("video_name","")))
                 elif route == "/api/preview/clip":
+                    if export_queue.is_running():
+                        raise ValueError("Chờ hoặc tạm dừng sản xuất trước khi thao tác.")
                     name=service.preview_motion(str(raw.get("id","")),str(raw.get("theme","hanji")),
                         with_voice=raw.get("with_voice") is True,
                         voice_engine=str(raw.get("voice_engine","auto")))
@@ -430,6 +458,8 @@ def create_server(service, host="127.0.0.1", port=8765):
                 elif route == "/api/answers/repair":
                     result=export_queue.start_repair(raw.get('ids'))
                 elif route == "/api/answers/save":
+                    if export_queue.is_running():
+                        raise ValueError("Chờ hoặc tạm dừng sản xuất trước khi thao tác.")
                     result=service.edit_answer_details(str(raw.get("id","")),
                            raw.get("details",{}))
                 elif route == "/api/videos/metadata/inspect":
@@ -488,8 +518,18 @@ def create_server(service, host="127.0.0.1", port=8765):
                 LOGGER.exception("POST request failed; request body omitted")
                 self.respond(500, {"error": "Lỗi máy chủ. Xem studio.log."})
 
+            finally:
+                _MEDIA_REQUEST.reset(request_token)
+
     class LocalServer(ThreadingHTTPServer):
+        allow_reuse_address = False
         daemon_threads = True
+
+        def server_bind(self):
+            import socket
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            super().server_bind()
 
         def handle_error(self, request, client_address):
             LOGGER.exception("HTTP handler crashed for %s", client_address[0])
@@ -500,6 +540,12 @@ def create_server(service, host="127.0.0.1", port=8765):
 
 
 def serve(service, host="127.0.0.1", port=8765, on_ready=None):
+    from .instance_lock import instance_lock
+    with instance_lock(service.root / "studio.instance.lock"):
+        _serve_locked(service, host, port, on_ready)
+
+
+def _serve_locked(service, host, port, on_ready):
     server = create_server(service, host, port)
     scheduler = Scheduler(service.store)
     service.store.recover_incomplete_runs()

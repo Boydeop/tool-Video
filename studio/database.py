@@ -422,14 +422,28 @@ class Store(BatchStore, QuestionMemory):
             self._remember(c, quiz.to_dict(), qid)
             return qid
 
-    def list_questions(self, status=None, limit=100, trash=False):
+    def list_questions(self, status=None, limit=100, trash=False, offset=0, batch=None, ids=None):
         with self.db() as c:
             query="""SELECT q.*,qa.outcome qa_outcome,qa.report_json qa_report_json
               FROM questions q LEFT JOIN question_qa qa ON qa.question_id=q.id
               WHERE q.trashed=? AND q.production_task=''"""
             values=[int(trash)]
-            if status:query+=' AND q.status=?';values.append(status)
-            rows=c.execute(query+' ORDER BY q.created_at DESC LIMIT ?',[*values,limit]).fetchall()
+            if ids is not None:
+                if not isinstance(ids, list) or len(ids) > 500 or any(not isinstance(i, str) for i in ids):
+                    raise ValueError("Chọn tối đa 500 ID câu hỏi.")
+                if not ids:
+                    return []
+                query += ' AND q.id IN (' + ','.join('?' for _ in ids) + ')'
+                values.extend(ids)
+            if status:
+                statuses = [status] if isinstance(status, str) else list(status)
+                query += ' AND q.status IN (' + ','.join('?' for _ in statuses) + ')'
+                values.extend(statuses)
+            if batch:
+                query += ' AND q.batch_id=?'
+                values.append('' if batch == 'legacy' else batch)
+            rows=c.execute(query+' ORDER BY q.created_at DESC,q.id DESC LIMIT ? OFFSET ?',
+                           [*values,limit,offset]).fetchall()
             result=[]
             for r in rows:
                 payload=json.loads(r["payload"])
@@ -443,6 +457,40 @@ class Store(BatchStore, QuestionMemory):
                 item["meaning"]=quiz.vietnamese_meaning
                 result.append(item)
             return result
+
+    def question_counts(self):
+        with self.db() as c:
+            rows = c.execute("SELECT status,trashed,COUNT(*) total FROM questions "
+                             "WHERE production_task='' GROUP BY status,trashed").fetchall()
+        active = {row["status"]: row["total"] for row in rows if not row["trashed"]}
+        return {"drafts": sum(n for status, n in active.items() if status != "rendered"),
+                "ready": active.get("approved", 0) + active.get("auto_approved", 0),
+                "trash": sum(row["total"] for row in rows if row["trashed"])}
+
+    def question_page(self, stage="ready", page=1, page_size=20, batch="all"):
+        stages = {"ready": ("approved", "auto_approved"), "draft": ("draft",),
+                  "rendered": ("rendered",), "rejected": ("rejected",),
+                  "all": ("draft", "approved", "auto_approved", "rejected"), "trash": None}
+        if stage not in stages or page < 1 or not 1 <= page_size <= 120:
+            raise ValueError("Bộ lọc hoặc trang câu hỏi không hợp lệ.")
+        statuses = stages[stage]
+        query = "SELECT COUNT(*) FROM questions WHERE production_task='' AND trashed=?"
+        values = [int(stage == "trash")]
+        if statuses:
+            query += " AND status IN (" + ",".join("?" for _ in statuses) + ")"
+            values.extend(statuses)
+        if batch != "all":
+            query += " AND batch_id=?"
+            values.append("" if batch == "legacy" else batch)
+        with self.db() as c:
+            total = c.execute(query, values).fetchone()[0]
+        pages = max(1, (total + page_size - 1) // page_size)
+        page = min(page, pages)
+        items = self.list_questions(status=statuses, limit=page_size, trash=stage == "trash",
+                                    offset=(page - 1) * page_size,
+                                    batch=None if batch == "all" else batch)
+        return {"items": items, "total": total, "page": page, "pages": pages,
+                "page_size": page_size, "counts": self.question_counts()}
 
     def get_questions(self, ids: list[str], status=None) -> list[Quiz]:
         if (not isinstance(ids,list) or any(not isinstance(qid,str) for qid in ids)
@@ -694,6 +742,34 @@ class Store(BatchStore, QuestionMemory):
         with self._lock,self.db(immediate=True) as c:
             c.execute("""UPDATE jobs SET status=?,remote_id=?,error=?,updated_at=?
                          WHERE id=?""",(status,remote_id,str(error or "")[:1000],utcnow(),jid))
+
+    def manage_publication(self, jid, action, *, legacy=False, when=None, confirmed=False):
+        if action not in ("cancel", "retry"):
+            raise ValueError("Thao tác lịch không hợp lệ.")
+        table = "jobs" if legacy else "outbound_posts"
+        time_column = "scheduled_at" if legacy else "publish_at"
+        if action == "retry":
+            if confirmed is not True:
+                raise ValueError("Cần xác nhận đã kiểm tra bài đăng trên nền tảng.")
+            point = datetime.fromisoformat(str(when).replace("Z", "+00:00"))
+            if point.tzinfo is None or point <= datetime.now(timezone.utc):
+                raise ValueError("Chọn thời gian tương lai có múi giờ.")
+        with self._lock, self.db(immediate=True) as c:
+            row = c.execute(f"SELECT * FROM {table} WHERE id=?", (jid,)).fetchone()
+            if row is None:
+                raise ValueError("Không tìm thấy lịch đăng.")
+            allowed = ("scheduled",) if action == "cancel" else ("needs_review", "cancelled")
+            if row["status"] not in allowed:
+                raise ValueError("Lịch đang xử lý hoặc đã gửi lên nền tảng.")
+            if action == "cancel":
+                c.execute(f"UPDATE {table} SET status='cancelled',updated_at=? WHERE id=?",
+                          (utcnow(), jid))
+            else:
+                c.execute(f"UPDATE {table} SET status='scheduled',{time_column}=?,"
+                          "remote_id='',error='',updated_at=? WHERE id=?",
+                          (point.astimezone(timezone.utc).isoformat(), utcnow(), jid))
+        self.log("publication_" + action, jid)
+        return {"id": jid, "status": "cancelled" if action == "cancel" else "scheduled"}
 
     def cancel_job(self, jid):
         with self._lock,self.db(immediate=True) as c:

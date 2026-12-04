@@ -26,13 +26,15 @@ class SelectionUITests(unittest.TestCase):
         blocks=[]
         for begin,end in [('function selectedApproved(){','function selectedForApproval(){'),
                           ('function selectedForApproval(){','function updateSelection(){'),
-                          ('function updateSelection(){','function filteredQuestions(){'),
+                          ('function updateSelection(){','let questionRequest=0;'),
+                          ('let questionRequest=0;','function filteredQuestions(){'),
                           ('function filteredQuestions(){','function renderBatches(){'),
-                          ('function selectReadyQuestions(){','$("selectApproved").addEventListener'),
+                          ('async function selectReadyQuestions(){','$("selectApproved").addEventListener'),
                           ('async function approveSelectedQuestions(){','$("approve").addEventListener'),
                           ('async function startExport(batch){','// Manual video action')]:
             blocks.append(ui[ui.index(begin):ui.index(end,ui.index(begin))])
         harness=r'''
+const {URLSearchParams}=require('node:url');
 const assert=require('node:assert/strict');
 const nodes={};const $=id=>nodes[id]??=(
  {value:'',disabled:false,textContent:'',style:{},open:false,scrolled:0,
@@ -53,6 +55,13 @@ async function saveProduction(){return true} async function loadStatus(){}
 async function run(fn){return await fn()}
 const setTimeout=fn=>{fn();return 0};
 async function api(url,body){
+ if(url.startsWith('/api/questions?')){
+  const params=new URLSearchParams(url.split('?')[1]);
+  const selected=state.questions.filter(q=>params.getAll('selected').includes(q.id));
+  const items=state.questions.filter(q=>['approved','auto_approved'].includes(q.status)&&
+    (params.get('batch')==='all'||q.batch_id===params.get('batch')));
+  return {items,selected,page:1,pages:1,total:items.length,counts:{drafts:items.length,ready:items.length,trash:0}};
+ }
  calls.push({url,body});
  if(url==='/api/approve'){
   for(const q of state.questions)if(body.ids.includes(q.id))q.status='approved';
@@ -89,8 +98,9 @@ async function api(url,body){
   {id:'draft',status:'draft',batch_id:'A'},
   {id:'old',status:'rendered',batch_id:'A'},
   {id:'elsewhere',status:'auto_approved',batch_id:'B'}].map(certify);
- $('batchFilter').value='A';selectReadyQuestions();
+ $('batchFilter').value='A';await selectReadyQuestions();
  assert.deepEqual([...state.selection],['human','machine']);
+ state.questions.push(certify({id:'draft',status:'draft',batch_id:'A'}));
  state.selection=new Set(['human','machine','draft']);
  await approveSelectedQuestions();assert.equal(state.selection.size,3,'mixed selections must not lose already-approved rows');
  state.selection=new Set(['old']);updateSelection();

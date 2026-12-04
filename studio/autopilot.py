@@ -202,7 +202,6 @@ def run_pipeline(service,plan:Plan,update,on_result=None,cancel=None,topics=None
                 except BudgetExpired as exc:
                     generation_errors.append(str(exc))
                     stage("Dừng kiểm chứng vì quá thời gian cho chủ đề",.84)
-                check_budget() if len(good)>=plan.per_video else None
             item["accepted"]=len(good)
             item["requires_review"]=problems
             item["generation_errors"]=generation_errors[-4:]

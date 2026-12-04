@@ -7,6 +7,7 @@ machine-assisted validation, not certification by a Korean instructor.
 """
 from __future__ import annotations
 import json
+from .json_response import parse_json_response
 import os
 import random
 import re
@@ -54,9 +55,7 @@ def _model_review(provider,prompt,response_schema=None):
         raw=response_text(provider,data)
     else:raise ProviderError("No configured AI reviewer")
     try:
-        clean=raw.strip()
-        fenced=re.fullmatch(r"```(?:json)?\s*([\s\S]*?)\s*```",clean,re.I)
-        obj=json.loads(fenced.group(1) if fenced else clean)
+        obj=parse_json_response(raw)
         if not isinstance(obj,dict):raise ValueError("Response must be JSON object")
         return obj
     except (ValueError,KeyError,TypeError) as exc:

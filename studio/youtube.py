@@ -61,7 +61,7 @@ class YouTubeAccount:
             from google_auth_oauthlib.flow import InstalledAppFlow
             config=self._load_private(self.client_path)
             flow=InstalledAppFlow.from_client_config(config,scopes=SCOPES)
-            creds=flow.run_local_server(host="127.0.0.1",port=0,open_browser=True,
+            creds=flow.run_local_server(host="127.0.0.1",port=0,open_browser=True,timeout_seconds=300,
                  authorization_prompt_message="",success_message="Đã kết nối YouTube. Có thể đóng tab.")
             if not creds.refresh_token:
                 raise RuntimeError("Google chưa cấp refresh token; kiểm tra consent và thử lại.")
