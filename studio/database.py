@@ -54,7 +54,6 @@ class Store(BatchStore, QuestionMemory):
                 status TEXT NOT NULL, remote_id TEXT, error TEXT,
                 created_at TEXT NOT NULL, updated_at TEXT NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS jobs_due ON jobs(status, scheduled_at);
             CREATE TABLE IF NOT EXISTS daily_runs(
                 day TEXT PRIMARY KEY, topic TEXT NOT NULL,
                 result TEXT NOT NULL, created_at TEXT NOT NULL
@@ -118,7 +117,6 @@ class Store(BatchStore, QuestionMemory):
                 created_at TEXT NOT NULL,updated_at TEXT NOT NULL,
                 UNIQUE(video_path,platform)
             );
-            CREATE INDEX IF NOT EXISTS outbound_due ON outbound_posts(status,publish_at);
             CREATE TABLE IF NOT EXISTS audit(
                 id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL,
                 kind TEXT NOT NULL, detail TEXT NOT NULL
@@ -143,7 +141,6 @@ class Store(BatchStore, QuestionMemory):
                 if "target_key" not in cols:
                     c.execute("ALTER TABLE "+table+" ADD COLUMN target_key TEXT NOT NULL DEFAULT ''")
                     c.execute("UPDATE "+table+" SET status='needs_review',error='Lịch cũ chưa gắn tài khoản; kiểm tra trước khi đặt lại' WHERE status IN ('scheduled','pending','publishing','processing')")
-            c.execute("CREATE INDEX IF NOT EXISTS outbound_video ON outbound_posts(video_path)")
             self.init_batch_schema(c)
             self.init_memory(c)
             # Old machine approvals did not validate the meanings shown below
@@ -174,6 +171,9 @@ class Store(BatchStore, QuestionMemory):
                         c.execute("INSERT OR REPLACE INTO question_qa VALUES(?,'stale',?,?)",
                             (row['id'],json.dumps({'issues':['Cần kiểm chứng nguyên mục từ KRDict cho cả 4 đáp án (QA v5).']}),utcnow()))
                 c.execute("INSERT INTO app_migrations VALUES('krdict_exact_v5')")
+
+            from .publication_schema import migrate_publications
+            migrate_publications(c)
 
     def krdict_cache_get(self,query,max_age_seconds=2592000):
         import time
@@ -333,19 +333,14 @@ class Store(BatchStore, QuestionMemory):
 
     def _check_publication_conflict(self, connection, video_path, platform,
                                     exclude_table=None, exclude_id=None):
-        active = ("scheduled", "publishing", "submitted", "published", "needs_review")
-        tables = ("outbound_posts", "jobs") if platform == "facebook" else ("outbound_posts",)
-        for table in tables:
-            query = f"SELECT 1 FROM {table} WHERE video_path=? AND status IN (?,?,?,?,?)"
-            values = [str(video_path), *active]
-            if table == "outbound_posts":
-                query += " AND platform=?"
-                values.append(platform)
-            if table == exclude_table:
-                query += " AND id!=?"
-                values.append(exclude_id)
-            if connection.execute(query, values).fetchone():
-                raise ValueError("Video đã có lịch hoặc bài đăng cần kiểm tra trên " + platform + ".")
+        query="""SELECT 1 FROM publication_queue WHERE video_path=? AND platform=?
+                 AND status IN ('scheduled','publishing','submitted','published','needs_review')"""
+        values=[str(video_path),platform]
+        if exclude_table is not None:
+            query+=" AND NOT (legacy=? AND id=?)"
+            values.extend([int(exclude_table=="jobs"),exclude_id])
+        if connection.execute(query,values).fetchone():
+            raise ValueError("Video đã có lịch hoặc bài đăng cần kiểm tra trên "+platform+".")
 
     def schedule_outbound(self,video_path,platform,title,caption,when,
                           public_url="",privacy="private"):
@@ -422,7 +417,7 @@ class Store(BatchStore, QuestionMemory):
             c.execute("BEGIN")
             active = c.execute(f"SELECT * FROM {table} WHERE status IN "
                                "('scheduled','publishing','needs_review') "
-                               "ORDER BY updated_at DESC,id DESC").fetchall()
+                               f"ORDER BY {'scheduled_at' if table == 'jobs' else 'publish_at'} ASC,id ASC").fetchall()
             history = c.execute(f"SELECT * FROM {table} WHERE status NOT IN "
                                 "('scheduled','publishing','needs_review') "
                                 "ORDER BY updated_at DESC,id DESC LIMIT ?", (limit,)).fetchall()
@@ -434,13 +429,7 @@ class Store(BatchStore, QuestionMemory):
     def publication_page(self, page=1, page_size=20):
         if page < 1 or not 1 <= page_size <= 100:
             raise ValueError("Trang lịch sử đăng bài không hợp lệ.")
-        union = """SELECT id,video_path,platform,title,caption,publish_at,status,
-                          remote_id,error,created_at,updated_at,target_key,0 legacy
-                   FROM outbound_posts
-                   UNION ALL
-                   SELECT id,video_path,'facebook',title,caption,scheduled_at,status,
-                          remote_id,error,created_at,updated_at,target_key,1 legacy
-                   FROM jobs"""
+        union="SELECT * FROM publication_queue"
         active = "status IN ('scheduled','publishing','needs_review')"
         with self.db() as c:
             c.execute("BEGIN")
@@ -448,7 +437,8 @@ class Store(BatchStore, QuestionMemory):
             pages = max(1, (total + page_size - 1) // page_size)
             page = min(page, pages)
             order = " ORDER BY updated_at DESC,legacy DESC,id DESC"
-            pending = c.execute(f"SELECT * FROM ({union}) WHERE {active}" + order).fetchall()
+            pending = c.execute(f"SELECT * FROM ({union}) WHERE {active}" +
+                                " ORDER BY publish_at ASC,legacy DESC,id DESC").fetchall()
             history = c.execute(f"SELECT * FROM ({union}) WHERE NOT ({active})" + order +
                                 " LIMIT ? OFFSET ?", (page_size, (page - 1) * page_size)).fetchall()
         return {"active": [dict(row, legacy=bool(row["legacy"])) for row in pending],
@@ -837,11 +827,7 @@ class Store(BatchStore, QuestionMemory):
         return {"id": jid, "status": "cancelled" if action == "cancel" else "scheduled"}
 
     def cancel_job(self, jid):
-        with self._lock,self.db(immediate=True) as c:
-            row=c.execute("UPDATE jobs SET status='cancelled',updated_at=? WHERE id=? AND status='scheduled'",
-                          (utcnow(),jid))
-            if not row.rowcount:
-                raise ValueError("Chỉ hủy được lịch chưa bắt đầu.")
+        return self.manage_publication(jid,"cancel",legacy=True)
 
     def daily_record(self,day, topic, result):
         with self._lock,self.db(immediate=True) as c:

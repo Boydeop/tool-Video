@@ -66,10 +66,7 @@ def inspect_metadata(filename):
         "note":"Windows Explorer chỉ hiển thị một số trường MP4; dùng FFprobe để kiểm tra chính xác.",
     }
 
-def overwrite_metadata(filename,fields):
-    source=Path(filename).resolve()
-    if source.suffix.lower()!=".mp4" or not source.is_file():
-        raise ValueError("Chỉ hỗ trợ file MP4 có sẵn.")
+def metadata_tags(fields):
     tags={}
     for setting,tag in TAG_MAP.items():
         value=fields.get(setting,"")
@@ -81,6 +78,32 @@ def overwrite_metadata(filename,fields):
     year=str(datetime.now(TZ_VIETNAM).year)
     extra={"date":year,"genre":"Education",
            "description":tags["title"]+" | "+tags["copyright"]+" | "+tags["comment"]}
+    return {**tags,**extra}
+
+
+def metadata_arguments(fields):
+    arguments=["-map_metadata","-1"]
+    for key,value in metadata_tags(fields).items():
+        arguments.extend(["-metadata",key+"="+value])
+    return arguments
+
+
+def verify_metadata(filename,fields):
+    expected=metadata_tags(fields)
+    actual={str(key).casefold():str(value) for key,value in _probe(filename).items()}
+    for key,value in expected.items():
+        if actual.get(key)!=value:
+            raise RuntimeError("MP4 không lưu được trường "+key+".")
+    return actual
+
+
+def overwrite_metadata(filename,fields):
+    source=Path(filename).resolve()
+    if source.suffix.lower()!=".mp4" or not source.is_file():
+        raise ValueError("Chỉ hỗ trợ file MP4 có sẵn.")
+    tags=metadata_tags(fields)
+    year=tags["date"]
+    extra={key:value for key,value in tags.items() if key not in REQUIRED}
     target=source.with_name(source.stem+".tags-"+uuid.uuid4().hex[:8]+".mp4")
     cmd=[binary("ffmpeg"),"-hide_banner","-loglevel","error","-y",
          "-i",str(source),"-map","0","-c","copy","-map_metadata","-1",

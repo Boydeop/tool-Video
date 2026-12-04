@@ -204,7 +204,7 @@ class ContentConsistencyTests(unittest.TestCase):
                     path.write_bytes(b'incomplete result')
                     if failure=='encoder_callback':raise RuntimeError('late callback')
                     return str(path)
-                with patch('studio.service.render',side_effect=render),patch('studio.metadata.overwrite_metadata',side_effect=RuntimeError('metadata failed')):
+                with patch('studio.service.render',side_effect=render),patch('studio.metadata.verify_metadata',side_effect=RuntimeError('metadata failed')):
                     with self.assertRaises(RuntimeError):service.render_approved([qid])
                 self.assertEqual(service.list_videos(),[])
                 self.assertEqual(store.list_videos(),[])

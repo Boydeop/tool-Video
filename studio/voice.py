@@ -11,6 +11,9 @@ import logging
 from pathlib import Path
 import subprocess
 import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import copy_context
 
 from .fftools import binary, hidden_subprocess
 from .run_limits import check_budget,network_timeout,BudgetExpired,RunCancelled
@@ -81,7 +84,7 @@ def synthesize(text,voice,cache_dir,engine="auto"):
             tries=2 if provider=="edge" else 1
             for attempt in range(tries):
                 check_budget()
-                tmp=cache/(digest+".working.mp3")
+                tmp=cache/(digest+"."+uuid.uuid4().hex+".working.mp3")
                 tmp.unlink(missing_ok=True)
                 try:
                     if provider=="edge":
@@ -140,14 +143,27 @@ def prepare_events(questions,cache_dir,think,reveal,engine="auto",
     For compatibility, returns events only unless return_scenes=True.
     """
     from .timeline import build_scenes
-    clips=[]
-    for position,question in enumerate(questions,1):
-        if progress:progress(position-1,len(questions),"Tạo giọng đọc")
-        # Speak the short Vietnamese clue, never a verbose grammar template.
-        vi=synthesize(question.short_clue,VI_VOICE,cache_dir,engine)
-        ko=synthesize(question.correct,KO_VOICE,cache_dir,engine)
-        clips.append((vi,ko,audio_duration(vi),audio_duration(ko)))
-        if progress:progress(position,len(questions),"Đã tải giọng đọc")
+    questions=list(questions)
+    clips=[[None,None,0,0] for _ in questions]
+    def download(position,language,text,voice):
+        path=synthesize(text,voice,cache_dir,engine)
+        return position,language,path,audio_duration(path)
+    with ThreadPoolExecutor(max_workers=4,thread_name_prefix="studio-tts") as pool:
+        futures=[]
+        for position,question in enumerate(questions):
+            for language,text,voice in ((0,question.short_clue,VI_VOICE),(1,question.correct,KO_VOICE)):
+                futures.append(pool.submit(copy_context().run,download,position,language,text,voice))
+        completed=0
+        try:
+            for future in as_completed(futures):
+                position,language,path,duration=future.result()
+                clips[position][language]=path
+                clips[position][language+2]=duration
+                completed+=1
+                if progress:progress(completed,2*len(questions),"Đã tải giọng đọc")
+        except BaseException:
+            for future in futures:future.cancel()
+            raise
     scenes=build_scenes(len(questions),think,reveal,transition,intro,fps,
              [row[2] for row in clips],[row[3] for row in clips])
     events=[]
@@ -169,7 +185,7 @@ def audio_streams(path):
         raise RuntimeError("ffprobe failed: "+proc.stderr[-600:])
     return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
 
-def mux_narration(silent_video,events,final_path,duration):
+def mux_narration(silent_video,events,final_path,duration,metadata_args=()):
     """Normalize each spoken clip, duck SFX, and limit master mix.
 
     Accepts legacy (path, delay_ms) pairs and new (path, delay_ms, kind).
@@ -196,7 +212,7 @@ def mux_narration(silent_video,events,final_path,duration):
                    f"alimiter=limit=0.89,atrim=duration={duration:.4f},apad[audio]")
     cmd+=["-filter_complex",";".join(filters),"-map","0:v:0","-map","[audio]",
           "-c:v","copy","-c:a","aac","-ar","48000","-ac","2","-b:a","160k",
-          "-t",f"{duration:.4f}","-movflags","+faststart",str(final_path)]
+          "-t",f"{duration:.4f}","-movflags","+faststart",*metadata_args,str(final_path)]
     try:
         result=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                               text=True,timeout=max(180,int(duration*20)),check=False,**hidden_subprocess())

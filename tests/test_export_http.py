@@ -1,3 +1,4 @@
+from qa_fixtures import ui_source
 """HTTP export queue and data enrichment routes never use external services."""
 import json
 import re
@@ -92,7 +93,7 @@ class ExportHTTPTests(unittest.TestCase):
 
 class UIChecks(unittest.TestCase):
     def test_ui_has_all_required_controls(self):
-        ui=(Path(__file__).resolve().parents[1]/"studio"/"ui.html").read_text(encoding="utf-8")
+        ui=ui_source()
         for control in ["renderProgressBar","renderProgressPercent","logoSprite",
                         "answerEditor","metadataCopyright","overwriteMetadata",
                         "saveAnswerEditor","trashSelected","previewImage"]:
@@ -100,7 +101,7 @@ class UIChecks(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"),"Node.js is unavailable")
     def test_javascript_syntax(self):
-        ui=(Path(__file__).resolve().parents[1]/"studio"/"ui.html").read_text(encoding="utf-8")
+        ui=ui_source()
         script=re.search(r"<script[^>]*>([\s\S]+?)</script>",ui)
         self.assertIsNotNone(script)
         with tempfile.TemporaryDirectory() as td:

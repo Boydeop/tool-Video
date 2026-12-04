@@ -11,3 +11,14 @@ def report_for(quiz,**extra):
 def grant_qa(store,ids,**extra):
     for qid,quiz in zip(ids,store.get_questions(ids)):
         store.set_question_qa(qid,'verified',report_for(quiz,**extra),expected=quiz)
+
+
+def ui_source():
+    """Combine production UI files for source-level JavaScript assertions."""
+    from pathlib import Path
+    root=Path(__file__).resolve().parents[1]/"studio"
+    html=(root/"ui.html").read_text(encoding="utf-8")
+    return html.replace('<link rel="stylesheet" href="/assets/ui.css">',
+                        '<style>'+(root/"ui.css").read_text(encoding="utf-8")+'</style>').replace(
+                        '<script src="/assets/ui.js" defer></script>',
+                        '<script>'+(root/"ui.js").read_text(encoding="utf-8")+'</script>')

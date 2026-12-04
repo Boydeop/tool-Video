@@ -4,6 +4,7 @@ All network calls mocked. The tests cover per-topic request budgets,
 explicit stage reporting, cooperative cancellation and file preservation.
 """
 from __future__ import annotations
+from qa_fixtures import ui_source
 import json
 import tempfile
 import threading
@@ -140,7 +141,7 @@ class QueueCancelTests(unittest.TestCase):
 
 class UiHotfixTests(unittest.TestCase):
     def test_progress_and_safe_cancel_actions_present(self):
-        html=(Path(__file__).resolve().parents[1]/"studio"/"ui.html").read_text("utf8")
+        html=ui_source()
         for item in ('id="autoCancel"','id="autoTiming"',
                      '"/api/autopilot/cancel"',"phase_elapsed_seconds"):
             self.assertIn(item,html)

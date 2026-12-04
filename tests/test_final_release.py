@@ -199,7 +199,7 @@ class ShortProfileTests(unittest.TestCase):
                 self.assertTrue(kwargs["shorts_safe"])
                 return str(path)
             with patch("studio.service.render",side_effect=render),\
-                 patch("studio.metadata.overwrite_metadata",return_value={}) as tags:
+                 patch("studio.metadata.verify_metadata",return_value={}) as tags:
                 path=service.render_approved([ident],width=1080)
             self.assertIn("Gia đình",tags.call_args.args[1]["metadata_title"])
             self.assertRegex(Path(path).name,r"^THSE_\d{8}_000001_gia-dinh_TOPIK1_1080x1920\.mp4$")

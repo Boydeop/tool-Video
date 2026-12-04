@@ -1,3 +1,4 @@
+from qa_fixtures import ui_source
 """v1.1 visual/automation regressions. No external API or real secrets."""
 import json
 from datetime import date
@@ -117,7 +118,7 @@ class AutopilotRepairTests(unittest.TestCase):
 
 class InterfaceTests(unittest.TestCase):
     def test_control_integrity_and_no_forced_24fps(self):
-        ui=(Path(__file__).resolve().parents[1]/"studio"/"ui.html").read_text("utf-8")
+        ui=ui_source()
         for marker in ('id="autoEventMode"','id="eventCountdown"',
                        'id="autoMetadata"','id="metadataAdvanced"',
                        'id="manualExportDetails"',"renderUpcomingEvents()",

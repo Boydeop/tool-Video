@@ -309,6 +309,9 @@ class Service:
             raise ValueError("Tên file xuất không hợp lệ.")
         path=Path(config["export_dir"])/name
         if path.exists():raise ValueError("Tên file đã tồn tại.")
+        topic_label=questions[0].topic if len({q.topic for q in questions})==1 else "Tổng hợp"
+        level_label=questions[0].level if len({q.level for q in questions})==1 else "TOPIK MIX"
+        tags=self._branding_for_video(topic_label,level_label)
         try:
             completed=render(
                 questions,path,theme=theme,width=width or config["width"],
@@ -318,12 +321,9 @@ class Service:
                 intro=config["intro"],sfx=config["sfx"],sfx_volume=config["sfx_volume"],
                 logo_path=self.production.logo(),logo_position=config["logo_position"],
                 logo_scale=config["logo_scale"],logo_x=config["logo_x"],logo_y=config["logo_y"],
-                progress=progress,shorts_safe=config.get("shorts_safe",True))
-            from .metadata import overwrite_metadata
-            topic_label=questions[0].topic if len({q.topic for q in questions})==1 else "Tổng hợp"
-            level_label=questions[0].level if len({q.level for q in questions})==1 else "TOPIK MIX"
-            tags=self._branding_for_video(topic_label,level_label)
-            overwrite_metadata(completed,tags)
+                progress=progress,shorts_safe=config.get("shorts_safe",True),metadata=tags)
+            from .metadata import verify_metadata
+            verify_metadata(completed,tags)
             self.store.mark_rendered(ids,completed,expected=questions)
         except Exception:
             # Failed metadata, stale content or a late encoder callback must

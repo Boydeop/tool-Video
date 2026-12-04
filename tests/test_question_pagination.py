@@ -1,3 +1,4 @@
+from qa_fixtures import ui_source
 import json
 from pathlib import Path
 import tempfile
@@ -65,7 +66,7 @@ class QuestionPaginationTests(unittest.TestCase):
         import subprocess
         if not shutil.which('node'):
             self.skipTest('Node.js required')
-        ui = (Path(__file__).resolve().parents[1] / 'studio/ui.html').read_text()
+        ui =ui_source()
         code = ui[ui.index('let questionRequest=0;'):ui.index('function filteredQuestions(){')]
         harness = r'''
 const assert=require('node:assert/strict');

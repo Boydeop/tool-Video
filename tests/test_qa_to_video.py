@@ -1,3 +1,4 @@
+from qa_fixtures import ui_source
 """Regression: eight auto-approved questions could not be manually approved.
 Exercise actual UI functions in Node and the HTTP approval/export pipeline.
 """
@@ -22,7 +23,7 @@ ROOT=Path(__file__).resolve().parents[1]
 class SelectionUITests(unittest.TestCase):
     @unittest.skipUnless(shutil.which('node'),'Node.js required')
     def test_actual_ui_allows_eight_machine_checked_questions_to_approve_and_export(self):
-        ui=(ROOT/'studio/ui.html').read_text('utf-8')
+        ui=ui_source()
         blocks=[]
         for begin,end in [('function selectedApproved(){','function selectedForApproval(){'),
                           ('function selectedForApproval(){','function updateSelection(){'),

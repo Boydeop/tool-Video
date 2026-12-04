@@ -28,7 +28,7 @@ class ModelEndpointTests(unittest.TestCase):
                     with urllib.request.urlopen(req,timeout=3) as response:
                         return json.load(response)
                 try:
-                    with patch("studio.webapp.list_models", return_value={
+                    with patch("studio.http_routes.list_models", return_value={
                         "provider":"gemini","key_position":1,"count":1,
                         "models":[{"id":"gemini-3.5-flash-lite",
                                    "label":"Gemini Flash Lite","free":None}]
@@ -40,7 +40,7 @@ class ModelEndpointTests(unittest.TestCase):
                     self.assertEqual(selected["model"],"gemini-3.5-flash-lite")
                     self.assertEqual(invoke("/api/status")["models"]["gemini"],
                                      "gemini-3.5-flash-lite")
-                    with patch("studio.webapp.test_model", return_value={
+                    with patch("studio.http_routes.test_model", return_value={
                         "provider":"gemini","model":"gemini-3.5-flash-lite",
                         "key_position":1,"status":"ok","message":"ok"
                     }) as test:

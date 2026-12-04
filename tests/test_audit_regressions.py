@@ -1,3 +1,4 @@
+from qa_fixtures import ui_source
 """Audit regressions: synthetic credentials, bounded concurrency, no live APIs."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -157,7 +158,7 @@ class KRDictAuditTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('node'),'Node.js required')
     def test_browser_decodes_windows_utf16_and_utf8_key_files(self):
-        ui=(Path(__file__).resolve().parents[1]/'studio/ui.html').read_text('utf-8')
+        ui=ui_source()
         fn=re.search(r'async function readKeyFile\(file\)\{[\s\S]*?\n\}',ui).group()
         script=fn+'''
 (async()=>{

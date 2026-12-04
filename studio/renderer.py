@@ -63,16 +63,17 @@ class _LogicalDraw:
     which could soften or distort strokes. Fonts are now rasterized at actual
     output size. No separate font file is distributed.
     """
-    def __init__(self,image,scale):
+    def __init__(self,image,scale,offset=(0,0)):
         self.raw=ImageDraw.Draw(image)
         self.scale=float(scale)
+        self.offset=offset
 
     def _font(self,face):
         return _native_face(face.path,getattr(face,"index",0),
                             round(face.size*self.scale))
 
     def _box(self,coords):
-        return tuple(round(float(v)*self.scale) for v in coords)
+        return tuple(round(float(v)*self.scale)+self.offset[i%2] for i,v in enumerate(coords))
 
     def _points(self,coords):
         return [self._box(pt) for pt in coords]
@@ -102,7 +103,7 @@ class _LogicalDraw:
 
     def textbbox(self,xy,text,font,**kwargs):
         bb=self.raw.textbbox(self._box(xy),text,font=self._font(font),**kwargs)
-        return tuple(v/self.scale for v in bb)
+        return tuple((v-self.offset[i%2])/self.scale for i,v in enumerate(bb))
 
     def text(self,xy,text,font,**kwargs):
         return self.raw.text(self._box(xy),text,font=self._font(font),**kwargs)
@@ -329,36 +330,86 @@ def draw_intro(theme,width=540,logo_path=None,logo_position="top-right",logo_sca
 def draw_frame(quiz:Quiz,idx,total,theme,elapsed,think=5.5,width=540,
                reveal=2.8,transition=.8,logo_path=None,
                logo_position="top-right",logo_scale=.15,
-               prompt_duration=1.35,answer_duration=None,logo_x=.82,logo_y=.10,shorts_safe=False):
+               prompt_duration=1.35,answer_duration=None,logo_x=.82,logo_y=.10,shorts_safe=False,_layers=None):
     """Render a frame with three explicit stages: speaking, thinking, reveal."""
     if theme not in THEMES:
         raise ValueError("Unknown video theme")
     bg,fg,accent=THEMES[theme]
-    im=_native_background(theme,width).copy()
-    d=_LogicalDraw(im,width/540)
     answer_start=prompt_duration+think
     show_answer=elapsed>=answer_start
     countdown=prompt_duration<=elapsed<answer_start
     seconds_remaining=max(0,math.ceil(think-(elapsed-prompt_duration)))
     answer_duration=answer_duration if answer_duration is not None else reveal
 
-    d.rounded_rectangle((28,35,512,96),radius=18,fill=accent)
-    _label(d,270,54,"TIẾNG HÀN SO EASY",425,1,26,"#FFFFFF",22)
-    _label(d,270,119,"TỪ VỰNG TIẾNG HÀN · 한국어 퀴즈",455,1,22,fg,19)
-    _label(d,270,164,f"CÂU {idx:02d} / {total:02d} · {quiz.level}",460,1,20,fg,18)
+    layers={} if _layers is None else _layers
+    if show_answer not in layers:
+        im=_native_background(theme,width).copy()
+        d=_LogicalDraw(im,width/540)
+        d.rounded_rectangle((28,35,512,96),radius=18,fill=accent)
+        _label(d,270,54,"TIẾNG HÀN SO EASY",425,1,26,"#FFFFFF",22)
+        _label(d,270,119,"TỪ VỰNG TIẾNG HÀN · 한국어 퀴즈",455,1,22,fg,19)
+        _label(d,270,164,f"CÂU {idx:02d} / {total:02d} · {quiz.level}",460,1,20,fg,18)
 
-    # Very short prompt, including for legacy questions.
-    d.rounded_rectangle((27,207,513,382),radius=21,fill="#FFFFFF")
-    im=_panel_pattern(im,theme)
-    d=_LogicalDraw(im,width/540)
-    _label(d,270,222,"TIẾNG HÀN LÀ GÌ?",430,1,22,accent,19)
-    clue=quiz.short_clue
-    size,lines=_fitted(d,clue,438,3,45,24)
-    height=size+9
-    start=288-(len(lines)-1)*height*.48
-    for i,line in enumerate(lines):
-        _write_center(d,270,start+i*height,line,size,"#191612")
+        # Very short prompt, including for legacy questions.
+        d.rounded_rectangle((27,207,513,382),radius=21,fill="#FFFFFF")
+        im=_panel_pattern(im,theme)
+        d=_LogicalDraw(im,width/540)
+        _label(d,270,222,"TIẾNG HÀN LÀ GÌ?",430,1,22,accent,19)
+        clue=quiz.short_clue
+        size,lines=_fitted(d,clue,438,3,45,24)
+        height=size+9
+        start=288-(len(lines)-1)*height*.48
+        for i,line in enumerate(lines):
+            _write_center(d,270,start+i*height,line,size,"#191612")
 
+        choices=[quiz.correct,quiz.wrong1,quiz.wrong2,quiz.wrong3]
+        random.Random(idx*719+sum(ord(c) for c in quiz.question)).shuffle(choices)
+        for n,option in enumerate(choices):
+            top=463+n*88
+            correct=show_answer and option==quiz.correct
+            d.rounded_rectangle((28,top,512,top+82),radius=14,
+                fill="#179662" if correct else "#FFFFFF",
+                outline="#0F7F51" if correct else "#D0DADF",width=2)
+            d.ellipse((42,top+19,84,top+61),fill="#11744D" if correct else "#E7EFF3")
+            _write_center(d,63,top+27,"ABCD"[n],19,"#FFFFFF" if correct else "#0F4C81")
+            if show_answer:
+                details=quiz.answer_details(option)
+                romanization=details["romanization"].strip()
+                meaning=details["meaning"].strip()
+                _label(d,285,top+4,option,386,1,29,
+                       "#FFFFFF" if correct else "#191612",21)
+                _label(d,285,top+35,romanization or "Phiên âm: chưa có",
+                       386,1,16,"#E3FFEF" if correct else "#3B6074",13)
+                _label(d,285,top+57,meaning or "Nghĩa: cần bổ sung",
+                       390,1,17,"#FFFFFF" if correct else "#28435A",13)
+            else:
+                _label(d,285,top+24,option,386,1,33,"#191612",22)
+            if correct:
+                d.rounded_rectangle((29,top+1,511,top+81),radius=14,
+                                    outline="#A7EFCC",width=3)
+
+        # Explanation appears only AFTER the timer, never while choosing an answer.
+        if show_answer:
+            d.rounded_rectangle((28,824,512,913),radius=14,
+                                fill="#E9F8EF" if theme!="blue" else "#F2FAFF")
+            meaning=quiz.vietnamese_meaning
+            _label(d,270,834,"NGHĨA TIẾNG VIỆT",450,1,16,"#1E5BBB",15)
+            _label(d,270,860,meaning if meaning else "Chưa có nghĩa được kiểm chứng",
+                   441,2,25,"#191612",18,3)
+            if not quiz.romanization.strip() and approximate_romanization(quiz.correct):
+                _label(d,270,896,"Phiên âm trên là gợi ý, cần kiểm tra lại",455,1,13,
+                       "#617582",12)
+        else:
+            _label(d,270,860,"NGHE XONG, CHỌN ĐÁP ÁN",463,1,19,fg,16)
+
+        _label(d,270,929,"tienghansoeasy.io.vn",470,1,17,accent,15)
+        if shorts_safe:im=shorts_safe_frame(im,theme)
+        layers[show_answer]=im
+    im=layers[show_answer].copy()
+    unit=width/540
+    scale=unit*(492/540 if shorts_safe else 1)
+    offset=(round(24*unit),round(33*unit)) if shorts_safe else (0,0)
+    d=_LogicalDraw(im,scale,offset)
     if elapsed<prompt_duration:
         hint="ĐANG NGHE CÂU HỎI"
         timer_color=accent
@@ -377,48 +428,6 @@ def draw_frame(quiz:Quiz,idx,total,theme,elapsed,think=5.5,width=540,
         d.rounded_rectangle((35,439,35+int(470*progress),451),
                             radius=6,fill=timer_color)
 
-    choices=[quiz.correct,quiz.wrong1,quiz.wrong2,quiz.wrong3]
-    random.Random(idx*719+sum(ord(c) for c in quiz.question)).shuffle(choices)
-    for n,option in enumerate(choices):
-        top=463+n*88
-        correct=show_answer and option==quiz.correct
-        d.rounded_rectangle((28,top,512,top+82),radius=14,
-            fill="#179662" if correct else "#FFFFFF",
-            outline="#0F7F51" if correct else "#D0DADF",width=2)
-        d.ellipse((42,top+19,84,top+61),fill="#11744D" if correct else "#E7EFF3")
-        _write_center(d,63,top+27,"ABCD"[n],19,"#FFFFFF" if correct else "#0F4C81")
-        if show_answer:
-            details=quiz.answer_details(option)
-            romanization=details["romanization"].strip()
-            meaning=details["meaning"].strip()
-            _label(d,285,top+4,option,386,1,29,
-                   "#FFFFFF" if correct else "#191612",21)
-            _label(d,285,top+35,romanization or "Phiên âm: chưa có",
-                   386,1,16,"#E3FFEF" if correct else "#3B6074",13)
-            _label(d,285,top+57,meaning or "Nghĩa: cần bổ sung",
-                   390,1,17,"#FFFFFF" if correct else "#28435A",13)
-        else:
-            _label(d,285,top+24,option,386,1,33,"#191612",22)
-        if correct:
-            d.rounded_rectangle((29,top+1,511,top+81),radius=14,
-                                outline="#A7EFCC",width=3)
-
-    # Explanation appears only AFTER the timer, never while choosing an answer.
-    if show_answer:
-        d.rounded_rectangle((28,824,512,913),radius=14,
-                            fill="#E9F8EF" if theme!="blue" else "#F2FAFF")
-        meaning=quiz.vietnamese_meaning
-        _label(d,270,834,"NGHĨA TIẾNG VIỆT",450,1,16,"#1E5BBB",15)
-        _label(d,270,860,meaning if meaning else "Chưa có nghĩa được kiểm chứng",
-               441,2,25,"#191612",18,3)
-        if not quiz.romanization.strip() and approximate_romanization(quiz.correct):
-            _label(d,270,896,"Phiên âm trên là gợi ý, cần kiểm tra lại",455,1,13,
-                   "#617582",12)
-    else:
-        _label(d,270,860,"NGHE XONG, CHỌN ĐÁP ÁN",463,1,19,fg,16)
-
-    _label(d,270,929,"tienghansoeasy.io.vn",470,1,17,accent,15)
-    if shorts_safe:im=shorts_safe_frame(im,theme)
     im=_logo_overlay(im,logo_path,logo_position,logo_scale,logo_x,logo_y)
 
     # Soft transition; no hard flashes or blurred Hangul.
@@ -443,12 +452,14 @@ def render(questions:list[Quiz],destination,theme="hanji",width=540,fps=24,
            think=5.5,reveal=2.8,with_voice=False,voice_cache=None,
            voice_engine="auto",transition=.8,intro=1.5,sfx=True,sfx_volume=.34,
            logo_path=None,logo_position="top-right",logo_scale=.15,
-           logo_x=.82,logo_y=.10,progress=None,shorts_safe=False):
+           logo_x=.82,logo_y=.10,progress=None,shorts_safe=False,metadata=None):
     if not questions or theme not in THEMES or width not in (540,1080) or fps not in (24,30):
         raise ValueError("Unsupported video configuration.")
     if not 4<=think<=12 or not 1.5<=reveal<=7 or not .3<=transition<=2 or not .5<=intro<=4:
         raise ValueError("Video timing outside allowed limits.")
     binary("ffmpeg")
+    from .metadata import metadata_arguments,verify_metadata
+    metadata_args=metadata_arguments(metadata) if metadata is not None else []
     def report(p,stage):
         if progress:progress(min(98,max(0,int(p))),stage)
     report(1,"Chuẩn bị dữ liệu")
@@ -506,6 +517,7 @@ def render(questions:list[Quiz],destination,theme="hanji",width=540,fps=24,
             for i,(q,scene) in enumerate(zip(questions,scenes),1):
                 frames=int(round(scene.duration*fps))
                 stills={}  # At most two RGB frames; released after each question.
+                layers={}
                 for tick in range(frames):
                     key=_steady_frame_key(tick/fps,scene.prompt_duration,think,scene.answer_duration)
                     pixels=stills.get(key) if key else None
@@ -514,7 +526,7 @@ def render(questions:list[Quiz],destination,theme="hanji",width=540,fps=24,
                                       reveal,transition,logo_path,logo_position,logo_scale,
                                       prompt_duration=scene.prompt_duration,
                                       answer_duration=scene.answer_duration,
-                                      logo_x=logo_x,logo_y=logo_y,shorts_safe=shorts_safe)
+                                      logo_x=logo_x,logo_y=logo_y,shorts_safe=shorts_safe,_layers=layers)
                         pixels=im.tobytes()
                         if key:stills[key]=pixels
                     proc.stdin.write(pixels)
@@ -537,7 +549,10 @@ def render(questions:list[Quiz],destination,theme="hanji",width=540,fps=24,
             errors.close()
         report(90,"Đang ghép âm thanh")
         if events:
-            mux_narration(silent,events,staged,duration)
+            if metadata_args:
+                mux_narration(silent,events,staged,duration,metadata_args=metadata_args)
+            else:
+                mux_narration(silent,events,staged,duration)
         else:
             # Even silent export must contain an AAC stereo stream for Reels.
             command=[binary("ffmpeg"),"-hide_banner","-loglevel","error","-y",
@@ -545,12 +560,13 @@ def render(questions:list[Quiz],destination,theme="hanji",width=540,fps=24,
                     "anullsrc=channel_layout=stereo:sample_rate=48000",
                     "-map","0:v:0","-map","1:a:0","-c:v","copy",
                     "-c:a","aac","-b:a","128k","-t",f"{duration:.4f}",
-                    "-movflags","+faststart",str(staged)]
+                    "-movflags","+faststart",*metadata_args,str(staged)]
             result=subprocess.run(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                                   timeout=max(90,int(duration*10)),check=False,**hidden_subprocess())
             if result.returncode:
                 raise RuntimeError("Silent AAC mux failed: "+
                                    result.stderr.decode("utf-8","replace")[-500:])
+        if metadata is not None:verify_metadata(staged,metadata)
         staged.replace(target)
         report(98,"Đã dựng MP4, đang ghi metadata")
     return str(target)

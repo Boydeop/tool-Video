@@ -1,3 +1,4 @@
+from qa_fixtures import ui_source
 """No cloud calls. Exercise the real HTTP UI and TXT key import."""
 import json
 import os
@@ -19,7 +20,7 @@ from studio.webapp import create_server
 class DashboardTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node is not installed")
     def test_dashboard_javascript_syntax(self):
-        text=Path("studio/ui.html").read_text(encoding="utf-8")
+        text=ui_source()
         match=re.search(r"<script>([\s\S]*?)</script>", text)
         self.assertIsNotNone(match)
         with tempfile.TemporaryDirectory() as td:
@@ -48,7 +49,7 @@ class DashboardTests(unittest.TestCase):
                 home=request("/")
                 self.assertIn("Chọn file .TXT",home)
                 self.assertIn("Đổi chủ đề khác",home)
-                self.assertIn("function showPanel",home)
+                self.assertIn("function showPanel",request("/assets/ui.js"))
                 first=json.loads(request("/api/topic/random"))["topic"]
                 self.assertIn(first,TOPICS)
                 second=json.loads(request("/api/topic/random?exclude="+urllib.parse.quote(first)))["topic"]

@@ -94,10 +94,16 @@ class BoundPublishingTests(unittest.TestCase):
         from datetime import datetime,timedelta,timezone
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);video=root/'v.mp4';video.write_bytes(b'test')
-            store=Store(root/'studio.sqlite3')
-            store.add_job(video,'',(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat())
-            with store.db() as c:c.execute('ALTER TABLE jobs DROP COLUMN target_key')
-            restored=Store(store.path)
+            import sqlite3
+            path=root/'studio.sqlite3'
+            with sqlite3.connect(path) as c:
+                c.execute("""CREATE TABLE jobs(id TEXT PRIMARY KEY,video_path TEXT NOT NULL,
+                    caption TEXT NOT NULL,scheduled_at TEXT NOT NULL,status TEXT NOT NULL,
+                    remote_id TEXT,error TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL)""")
+                c.execute("INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?)",
+                          ('old',str(video),'',(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat(),
+                           'scheduled',None,None,'2000','2000'))
+            restored=Store(path)
             self.assertEqual(restored.list_jobs()[0]['status'],'needs_review')
 
 class StaticFrameTests(unittest.TestCase):

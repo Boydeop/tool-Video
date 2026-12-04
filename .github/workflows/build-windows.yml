@@ -54,7 +54,7 @@ jobs:
       - name: Build one-file GUI EXE
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name TiengHanSoEasyStudio --collect-all edge_tts --collect-all gtts --collect-all googleapiclient --collect-all google_auth_oauthlib --add-data "studio\ui.html;studio" --add-binary "bin\ffmpeg.exe;." --add-binary "bin\ffprobe.exe;." launcher.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name TiengHanSoEasyStudio --collect-all edge_tts --collect-all gtts --collect-all googleapiclient --collect-all google_auth_oauthlib --add-data "studio\ui.html;studio" --add-data "studio\ui.css;studio" --add-data "studio\ui.js;studio" --add-binary "bin\ffmpeg.exe;." --add-binary "bin\ffprobe.exe;." launcher.py
           if (-not (Test-Path dist\TiengHanSoEasyStudio.exe)) { throw 'EXE missing' }
           Get-Item dist\TiengHanSoEasyStudio.exe | Select-Object Name,Length
           Get-FileHash dist\TiengHanSoEasyStudio.exe -Algorithm SHA256
@@ -80,7 +80,10 @@ jobs:
             }
             if (-not $ready) { throw 'EXE did not respond on localhost:8765/health' }
             $homePage = Invoke-WebRequest -Uri "http://127.0.0.1:8765/" -TimeoutSec 5 -NoProxy
-            if ($homePage.StatusCode -ne 200 -or $homePage.Content -notmatch 'TIẾNG HÀN SO EASY' -or $homePage.Content -notmatch 'Đổi chủ đề') {
+            $uiSource = $homePage.Content + (Invoke-WebRequest -Uri "http://127.0.0.1:8765/assets/ui.js" -TimeoutSec 5 -NoProxy).Content
+            $css = Invoke-WebRequest -Uri "http://127.0.0.1:8765/assets/ui.css" -TimeoutSec 5 -NoProxy
+            if ($css.Content -notmatch 'color-scheme') { throw 'Packaged stylesheet missing' }
+            if ($homePage.StatusCode -ne 200 -or $uiSource -notmatch 'TIẾNG HÀN SO EASY' -or $uiSource -notmatch 'Đổi chủ đề') {
               throw 'EXE homepage HTTP smoke test failed'
             }
             $status = Invoke-RestMethod -Uri "http://127.0.0.1:8765/api/status" -TimeoutSec 5 -NoProxy
@@ -94,45 +97,45 @@ jobs:
             $random = Invoke-RestMethod -Uri "http://127.0.0.1:8765/api/topic/random" -TimeoutSec 5 -NoProxy
             if (-not $random.topic) { throw "EXE random topic endpoint failed" }
             if (-not $status.models.gemini) { throw "EXE model settings missing from status" }
-            if ($homePage.Content -notmatch 'Chọn model AI') { throw 'Model selector UI missing from built EXE' }
+            if ($uiSource -notmatch 'Chọn model AI') { throw 'Model selector UI missing from built EXE' }
             if ($null -eq $status.tts_engines.edge -or $null -eq $status.tts_engines.google) { throw 'Bundled TTS engines missing' }
-            if ($homePage.Content -notmatch 'Thử giọng tiếng Hàn') { throw 'Voice test UI missing' }
+            if ($uiSource -notmatch 'Thử giọng tiếng Hàn') { throw 'Voice test UI missing' }
             if ($null -eq $status.production.think) { throw 'Production settings are missing' }
             if ($null -eq $status.facebook.connected) { throw 'Facebook connection status is missing' }
             if ($null -eq $status.batches) { throw 'Batch history is missing' }
-            if ($homePage.Content -notmatch 'previewMotion' -or $homePage.Content -notmatch 'makeSelectedVideo') {
+            if ($uiSource -notmatch 'previewMotion' -or $uiSource -notmatch 'makeSelectedVideo') {
               throw 'Preview or batch video UI missing'
             }
-            if ($homePage.Content -notmatch 'Kết nối Facebook Page') { throw 'Meta Page connection UI missing' }
-            if ($homePage.Content -notmatch 'Đếm ngược sau khi đọc xong') { throw 'Audio-first countdown UI missing' }
-            if ($homePage.Content -notmatch 'phiên âm Latin' -and $homePage.Content -notmatch 'phiên âm') { throw 'Pronunciation UI missing' }
+            if ($uiSource -notmatch 'Kết nối Facebook Page') { throw 'Meta Page connection UI missing' }
+            if ($uiSource -notmatch 'Đếm ngược sau khi đọc xong') { throw 'Audio-first countdown UI missing' }
+            if ($uiSource -notmatch 'phiên âm Latin' -and $uiSource -notmatch 'phiên âm') { throw 'Pronunciation UI missing' }
             if ($null -eq $status.production.logo_x -or $null -eq $status.production.metadata_artist) { throw 'v1.4.0 production settings missing' }
-            if ($homePage.Content -notmatch 'renderProgressBar' -or $homePage.Content -notmatch 'logoSprite') {
+            if ($uiSource -notmatch 'renderProgressBar' -or $uiSource -notmatch 'logoSprite') {
               throw 'Drag logo or export progress UI missing'
             }
-            if ($homePage.Content -notmatch 'Ghi đè metadata' -or $homePage.Content -notmatch 'Sửa nghĩa') {
+            if ($uiSource -notmatch 'Ghi đè metadata' -or $uiSource -notmatch 'Sửa nghĩa') {
               throw 'Copyright metadata or four-answer editing UI missing'
             }
             if ($null -eq $status.youtube -or $null -eq $status.instagram -or $null -eq $status.production_runs) {
               throw "Multi-platform or durable production metadata missing"
             }
-            if ($homePage.Content -notmatch 'autoStart' -or $homePage.Content -notmatch 'cacheClear' -or $homePage.Content -notmatch 'crossPlatform') {
+            if ($uiSource -notmatch 'autoStart' -or $uiSource -notmatch 'cacheClear' -or $uiSource -notmatch 'crossPlatform') {
               throw "Autopilot, cache and cross-platform UI missing"
             }
             if ($status.production.shorts_safe -ne $true) { throw "Shorts safe rendering not enabled" }
             if ($null -eq $status.upcoming_events) { throw 'Event calendar missing' }
             if ($null -eq $status.production.auto_metadata) { throw 'Automatic metadata flag missing' }
-            if ($homePage.Content -notmatch 'autoEventMode' -or $homePage.Content -notmatch 'metadataAdvanced') {
+            if ($uiSource -notmatch 'autoEventMode' -or $uiSource -notmatch 'metadataAdvanced') {
               throw 'Seasonal or automatic metadata interface missing'
             }
-            if ($homePage.Content -match 'fps:24,') { throw 'Old 24fps override still present' }
-            if ($homePage.Content -notmatch 'repairMetadataBulk' -or $homePage.Content -notmatch 'inspectMetadata') {
+            if ($uiSource -match 'fps:24,') { throw 'Old 24fps override still present' }
+            if ($uiSource -notmatch 'repairMetadataBulk' -or $uiSource -notmatch 'inspectMetadata') {
               throw 'MP4 metadata readback/legacy repair interface missing'
             }
-            if ($homePage.Content -notmatch 'autoCancel' -or $homePage.Content -notmatch 'autoTiming') {
+            if ($uiSource -notmatch 'autoCancel' -or $uiSource -notmatch 'autoTiming') {
               throw "Autopilot safe-cancel and stage timing controls missing"
             }
-            if ($homePage.Content -notmatch 'repairSelected' -or $homePage.Content -notmatch 'crossThumbnail') {
+            if ($uiSource -notmatch 'repairSelected' -or $uiSource -notmatch 'crossThumbnail') {
               throw "KRDict / thumbnail controls missing"
             }
             if ($null -eq $status.youtube_thumbnails) {
@@ -141,13 +144,13 @@ jobs:
             if (-not ($status.providers.krdict)) {
               throw "KRDict key integration missing"
             }
-            if ($homePage.Content -notmatch 'repairSelected' -or $homePage.Content -notmatch 'repairStatus') {
+            if ($uiSource -notmatch 'repairSelected' -or $uiSource -notmatch 'repairStatus') {
               throw "Dictionary repair controls missing from packaged EXE"
             }
-            if ($homePage.Content -notmatch 'makeSelectedVideo') {
+            if ($uiSource -notmatch 'makeSelectedVideo') {
               throw "Question bank video action missing from packaged EXE"
             }
-            if ($homePage.Content -notmatch 'autoAttempts' -or $homePage.Content -notmatch 'cleanupDrafts' -or $null -eq $status.question_counts.trash) {
+            if ($uiSource -notmatch 'autoAttempts' -or $uiSource -notmatch 'cleanupDrafts' -or $null -eq $status.question_counts.trash) {
               throw "Durable queue or draft cleanup controls missing"
             }
             $repairCheck = Invoke-WebRequest -Uri "http://127.0.0.1:8765/api/answers/repair" -Method Post -ContentType "application/json" -Body '{"ids":[]}' -NoProxy -SkipHttpErrorCheck
@@ -163,7 +166,7 @@ jobs:
             if ($memory.permanent -ne $true -or $null -eq $memory.answers) {
               throw 'Permanent question memory missing from packaged EXE'
             }
-            if ($homePage.Content -notmatch 'memorySummary' -or $homePage.Content -notmatch 'memoryImport') {
+            if ($uiSource -notmatch 'memorySummary' -or $uiSource -notmatch 'memoryImport') {
               throw 'Memory backup/restore controls missing from packaged EXE'
             }
             $backup = Invoke-WebRequest -Uri "http://127.0.0.1:8765/api/memory/export" -TimeoutSec 5 -NoProxy
@@ -177,7 +180,7 @@ jobs:
             if ($merged.added -ne 0) { throw 'Memory backup merge should be idempotent' }
             $pages = Invoke-RestMethod -Uri "http://127.0.0.1:8765/api/facebook/oauth/pages" -TimeoutSec 5 -NoProxy
             if ($null -eq $pages.pages) { throw 'Facebook OAuth module missing from packaged EXE' }
-            if ($homePage.Content -notmatch 'fbOAuth' -or $homePage.Content -notmatch 'crossPublishNow') {
+            if ($uiSource -notmatch 'fbOAuth' -or $uiSource -notmatch 'crossPublishNow') {
               throw 'Facebook OAuth or unified publishing UI missing'
             }
             $invalidPost = Invoke-WebRequest -Uri "http://127.0.0.1:8765/api/platforms/schedule" -Method Post -ContentType 'application/json' -Body '{}' -NoProxy -SkipHttpErrorCheck
@@ -210,11 +213,9 @@ jobs:
           make_latest: true
           generate_release_notes: false
           body: |
-            v1.6.1: Sửa luồng KRDict: lấy mục từ và nghĩa Việt thật trước, AI chỉ được chọn mã từ danh sách.
-            Câu thay thế giữ cùng chủ đề/cấp độ, kiểm chứng đủ bốn đáp án và lưu lịch sử; tái sử dụng ngân hàng, chống trùng.
-            Sửa Invalid blind review fields: JSON schema, mã A–D, chuẩn hóa phản hồi và thử lại lỗi định dạng có giới hạn.
-            Tách số câu đủ 4 mục từ KRDict khỏi số câu đạt QA; không viết lại câu chỉ vì reviewer sai định dạng.
-            Giữ nguyên yêu cầu nguyên mục từ + AI hỏi ngược, failover key Gemini 503 và dữ liệu cũ.
-            Xem QA_V161.md để biết nguyên nhân, thay đổi và giới hạn kiểm chứng.
-            Windows standalone EXE, unit-tested and packaged HTTP smoke-tested before release.
-            Close the previous EXE and back up LOCALAPPDATA/TiengHanSoEasyStudio before upgrading.
+            Tối ưu renderer bằng lớp tĩnh, vẽ đồng hồ theo toạ độ vùng an toàn và ghi metadata ngay khi ghép âm.
+            Tải TTS tối đa 4 luồng với file tạm riêng; lọc so trùng bằng chỉ mục ký tự.
+            Hợp nhất dữ liệu đăng bài vào publication_queue, giữ view tương thích và ID lịch cũ.
+            Tách CSS/JavaScript và xử lý HTTP; danh sách cần xử lý xếp theo giờ đăng.
+            Kiểm thử Python và HTTP smoke test trên EXE Windows trước khi phát hành.
+            Đóng Studio và sao lưu thư mục LOCALAPPDATA/TiengHanSoEasyStudio trước khi nâng cấp schema.

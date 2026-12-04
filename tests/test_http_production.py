@@ -49,7 +49,7 @@ class ProductionHttpTests(unittest.TestCase):
                 headers,data=invoke("/api/logo")
                 self.assertEqual(headers["Content-Type"],"image/png")
                 self.assertGreater(len(data),100)
-                with patch("studio.webapp.connect_page",return_value={
+                with patch("studio.http_routes.connect_page",return_value={
                     "connected":True,"page_name":"Test Page","page_id":"12345"}):
                     _,data=invoke("/api/facebook/connect",{
                         "page_id":"12345","token":"FAKE_PAGE_TOKEN_SENSITIVE_VALUE"})

@@ -1,3 +1,4 @@
+from qa_fixtures import ui_source
 import json
 from pathlib import Path
 import tempfile
@@ -61,8 +62,8 @@ class PublicationPaginationTests(unittest.TestCase):
             self.assertEqual(len(rows),8)  # Seven actionable plus one history item.
             self.assertIn(old,[row['id'] for row in rows])
         status = self.request('/api/status')
-        self.assertIn(self.legacy,[row['id'] for row in status['jobs']])
-        self.assertIn(self.outbound,[row['id'] for row in status['outbound_posts']])
+        self.assertNotIn('jobs',status)
+        self.assertNotIn('outbound_posts',status)
         seen = set()
         page = self.request('/api/publications')
         self.assertEqual(len(page['active']),14)
@@ -107,7 +108,7 @@ class PublicationPaginationTests(unittest.TestCase):
         import subprocess
         if not shutil.which('node'):
             self.skipTest('Node.js required')
-        ui = (Path(__file__).resolve().parents[1]/'studio/ui.html').read_text()
+        ui =ui_source()
         code = ui[ui.index('let publicationRequest=0;'):ui.index('$("ytImport").addEventListener')]
         harness = r'''
 const assert=require('node:assert/strict');
