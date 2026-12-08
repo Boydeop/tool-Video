@@ -46,7 +46,7 @@ class CacheManager:
         removed=0;total_bytes=0;errors=[]
         for path in self._files():
             try:
-                if path.stat().st_mtime<=threshold:candidates.append(path)
+                if older_than_days==0 or path.stat().st_mtime<=threshold:candidates.append(path)
             except FileNotFoundError:continue
             except OSError as exc:errors.append(path.name+":"+type(exc).__name__)
         for path in candidates:

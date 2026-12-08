@@ -70,6 +70,26 @@ class FinalNamingTests(unittest.TestCase):
             self.assertEqual(store.list_production_runs()[0]["status"],"interrupted")
 
 class CacheTests(unittest.TestCase):
+    def test_clear_all_ignores_future_mtime_but_age_filter_preserves_it(self):
+        import os
+        import time
+        with tempfile.TemporaryDirectory() as folder:
+            cache=Path(folder)
+            generated=cache/('c'*64+'.mp3')
+            generated.write_bytes(b'tts')
+            user=cache/'my_voice.mp3'
+            user.write_bytes(b'user')
+            future=time.time()+3600
+            os.utime(generated,(future,future))
+            manager=CacheManager(cache)
+            self.assertEqual(manager.clear(older_than_days=1,dry_run=False)['files'],0)
+            self.assertTrue(generated.exists())
+            self.assertEqual(manager.clear(older_than_days=0,dry_run=True)['files'],1)
+            self.assertTrue(generated.exists())
+            self.assertEqual(manager.clear(older_than_days=0,dry_run=False)['files'],1)
+            self.assertFalse(generated.exists())
+            self.assertTrue(user.exists())
+
     def test_whitelist_cleanup_preserves_exports_and_user_files(self):
         with tempfile.TemporaryDirectory() as td:
             base=Path(td)
