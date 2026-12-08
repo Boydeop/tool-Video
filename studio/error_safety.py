@@ -103,13 +103,15 @@ def safe_error(value, limit=None):
     text = '' if value is None else str(value)
     if not text:
         return text
-    known = _known_pattern()
-    if known is not None:
-        text = REDACTED.join(known.sub(lambda _: REDACTED, part) for part in text.split(REDACTED))
     text = _URL.sub(_safe_url, text)
     text = _BEARER.sub(lambda match: match[1] + ' ' + REDACTED, text)
     text = _ASSIGNMENT.sub(lambda match: match[1] + REDACTED, text)
     text = _ISSUED_KEY.sub(REDACTED, text)
+    known = _known_pattern()
+    if known is not None:
+        # Mask structured fields first: a short configured key such as "token"
+        # must not obscure the access_token label before its value is removed.
+        text = REDACTED.join(known.sub(lambda _: REDACTED, part) for part in text.split(REDACTED))
     return text if limit is None else text[:limit]
 
 

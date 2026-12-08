@@ -84,6 +84,18 @@ class DiagnosticSafetyTests(unittest.TestCase):
         register_secrets([REDACTED])
         self.assertEqual(safe_error(REDACTED), REDACTED)
 
+    def test_known_value_cannot_hide_an_authentication_label(self):
+        for short_key, message in (
+            ('token', 'HTTP 429 access_token=unseen-opaque-value'),
+            ('Bearer', 'HTTP 429 Authorization: Bearer unseen-opaque-value'),
+            ('http', 'HTTP 429 https://user:unseen-opaque-value@api.example.invalid/path'),
+        ):
+            with self.subTest(short_key=short_key):
+                register_secrets([short_key])
+                clean = safe_error(message)
+                self.assertNotIn('unseen-opaque-value', clean)
+                self.assertIn('429', clean)
+
     def test_worker_masks_live_progress_task_errors_and_saved_run_results(self):
         run_id = create(self.service, 1, attempts=1)
         def processor(task, progress):
