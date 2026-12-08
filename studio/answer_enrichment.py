@@ -7,6 +7,7 @@ import json
 from .json_response import parse_json_response
 from dataclasses import replace
 from .ai import post, ProviderError, response_text
+from .error_safety import safe_error
 from .keys import next_key
 from .run_limits import check_budget, BudgetExpired, RunCancelled
 from .models import get_model
@@ -63,5 +64,5 @@ def suggest(quiz:Quiz,providers=("gemini","groq","openrouter")):
         except (BudgetExpired,RunCancelled):
             raise
         except (ProviderError,ValueError,TypeError,KeyError,IndexError,RuntimeError) as exc:
-            errors.append(provider+": "+str(exc)[:90])
+            errors.append(provider+": "+safe_error(exc,90))
     raise ProviderError("Không bổ sung được nghĩa/phiên âm: "+" | ".join(errors))

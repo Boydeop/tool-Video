@@ -7,6 +7,7 @@ import json
 from .json_response import parse_json_response
 import re
 from .ai import post,ProviderError,response_text
+from .error_safety import safe_error
 from .keys import next_key
 from .run_limits import check_budget, BudgetExpired, RunCancelled
 from .models import get_model
@@ -57,5 +58,5 @@ def draft(questions,providers=("gemini","groq","openrouter")):
         except (BudgetExpired,RunCancelled):
             raise
         except (ProviderError,ValueError,KeyError,IndexError,TypeError,RuntimeError) as exc:
-            errors.append(provider+": "+str(exc)[:180])
+            errors.append(provider+": "+safe_error(exc,180))
     raise RuntimeError("Không tạo được SEO: "+" | ".join(errors))

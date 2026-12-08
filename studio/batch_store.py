@@ -7,6 +7,7 @@ from datetime import datetime,timezone
 import json
 import time
 import uuid
+from .error_safety import safe_error, sanitize_diagnostics
 
 def stamp():return datetime.now(timezone.utc).isoformat()
 
@@ -60,7 +61,7 @@ class BatchStore:
 
     def batch_tasks(self,run_id):
         with self.db() as c:
-            return [dict(row) for row in c.execute('SELECT * FROM production_tasks WHERE run_id=? ORDER BY slot',(run_id,))]
+            return [sanitize_diagnostics(dict(row)) for row in c.execute('SELECT * FROM production_tasks WHERE run_id=? ORDER BY slot',(run_id,))]
 
     def claim_batch_task(self,run_id,now=None):
         now=time.time() if now is None else now
@@ -79,7 +80,7 @@ class BatchStore:
             if row is None or row['status']=='completed':return
             status='blocked' if blocked else 'failed' if row['attempts']>=row['max_attempts'] else 'retry_wait'
             c.execute('UPDATE production_tasks SET status=?,error=?,next_attempt=?,updated_at=? WHERE id=?',
-                      (status,str(error)[:900],now+delay,stamp(),task_id))
+                      (status,safe_error(error,900),now+delay,stamp(),task_id))
             # Provider outage/cooldown is shared by the run, not 100 rapid
             # calls from 100 queued slots. Wait once before dispatching any slot.
             if delay and shared:

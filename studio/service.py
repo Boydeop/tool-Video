@@ -22,6 +22,7 @@ from .quiz import TOPICS, daily_plan, choose_random_topic
 from .renderer import render,draw_frame
 from .naming import video_name
 from .cache_manager import CacheManager
+from .error_safety import safe_error
 from .qa_audit import qa_subject, record_saved, content_digest, current_subject
 
 
@@ -107,7 +108,7 @@ class Service:
             except (BudgetExpired,RunCancelled):
                 raise
             except Exception as exc:
-                errors.append(str(exc))
+                errors.append(safe_error(exc))
                 retry_after=max(retry_after,getattr(exc,'retry_after',0))
                 blocked=not getattr(exc,'retryable',True)
                 break
@@ -437,7 +438,7 @@ class Service:
                 completed.append(output)
             except Exception as exc:
                 return {"videos":completed,"failed_at":i,
-                        "error":str(exc)[:500],"partial":True}
+                        "error":safe_error(exc,500),"partial":True}
         return {"videos":completed,"partial":False}
 
     @media_operation
@@ -503,7 +504,7 @@ class Service:
                 overwrite_metadata(path,tags)
                 result["repaired"].append(name)
             except Exception as exc:
-                result["errors"].append({"video":name,"reason":str(exc)[:180]})
+                result["errors"].append({"video":name,"reason":safe_error(exc,180)})
         return result
 
     @media_operation

@@ -14,7 +14,7 @@ from datetime import datetime,timezone
 import uuid
 
 from .instance_lock import instance_lock
-from . import messages
+from .messages import DatabaseMessages as messages
 
 
 # Both bootstrap and downgrade exports use these definitions. Keep historical

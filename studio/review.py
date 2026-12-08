@@ -13,6 +13,7 @@ import random
 import re
 import unicodedata
 from .ai import post,ProviderError,response_text
+from .error_safety import safe_error
 from .models import get_model
 from .keys import next_key,get_keys
 from .krdict import KRDict,KRDictError,sense_overlap,lookup_headword
@@ -135,10 +136,10 @@ def blind_review(quiz,generation_provider="",call=None):
                         'format_retry':attempt,**parsed}
             except (BudgetExpired,RunCancelled):raise
             except (ReviewFormatError,ModelJSONError) as exc:
-                format_errors.append(provider+': '+str(exc))
-                feedback=' Phản hồi trước sai định dạng ('+str(exc)+'). Hãy trả lại đầy đủ các trường theo schema, không diễn giải ngoài JSON.'
+                format_errors.append(provider+': '+safe_error(exc))
+                feedback=' Phản hồi trước sai định dạng ('+safe_error(exc)+'). Hãy trả lại đầy đủ các trường theo schema, không diễn giải ngoài JSON.'
             except (RuntimeError,ValueError,KeyError,TypeError) as exc:
-                errors.append(provider+': '+(str(exc)[:220] if isinstance(exc,ProviderError) else type(exc).__name__))
+                errors.append(provider+': '+(safe_error(exc,220) if isinstance(exc,ProviderError) else type(exc).__name__))
                 failures.append(exc)
                 break  # post already tries the key pool on HTTP 503.
     transport_wait=max((getattr(exc,'retry_after',0) or (15 if getattr(exc,'retryable',True) else 0) for exc in failures),default=0)
@@ -210,7 +211,7 @@ def verify_quiz(quiz,store,generation_provider="",mode="strict",
             entries[word]={"exact":False,"translations":[],
                            "match_to_clue":0,
                            "reason":exc.code if isinstance(exc,KRDictError) else type(exc).__name__,
-                           "message":str(exc) if isinstance(exc,KRDictError) else "Lỗi xử lý từ điển",
+                           "message":safe_error(exc) if isinstance(exc,KRDictError) else "Lỗi xử lý từ điển",
                            "source":"KRDict"}
             if isinstance(exc,KRDictError):
                 dictionary_failure=entries[word]

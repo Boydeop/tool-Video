@@ -11,6 +11,7 @@ from .quiz import Quiz, fingerprint
 from .batch_store import BatchStore
 from .memory import QuestionMemory
 from .qa_audit import QAAuditStore
+from .error_safety import safe_error, sanitize_diagnostics
 
 class DuplicateQuestion(ValueError):
     pass
@@ -256,15 +257,18 @@ class Store(BatchStore, QuestionMemory, QAAuditStore):
             raise ValueError("Invalid run status")
         with self._lock,self.db(immediate=True) as c:
             row=c.execute("""UPDATE production_runs SET status=?,results=?,error=?,updated_at=?
-                         WHERE id=?""",(status,json.dumps(results,ensure_ascii=False),
-                                         str(error)[:900],utcnow(),run_id))
+                         WHERE id=?""",(status,json.dumps(sanitize_diagnostics(results),ensure_ascii=False),
+                                         safe_error(error,900),utcnow(),run_id))
             if row.rowcount!=1:raise ValueError("Production run not found")
 
     def list_production_runs(self,limit=40):
         with self.db() as c:
-            return [{**dict(r),"plan":json.loads(r["plan"]),
-                     "results":json.loads(r["results"])}
-                    for r in c.execute("SELECT r.*,EXISTS(SELECT 1 FROM production_tasks t WHERE t.run_id=r.id) durable FROM production_runs r ORDER BY created_at DESC LIMIT ?",(limit,))]
+            rows=c.execute("SELECT r.*,EXISTS(SELECT 1 FROM production_tasks t WHERE t.run_id=r.id) durable FROM production_runs r ORDER BY created_at DESC LIMIT ?",(limit,))
+            return [
+                sanitize_diagnostics({**dict(row),"plan":json.loads(row["plan"]),
+                                      "results":json.loads(row["results"])})
+                for row in rows
+            ]
 
     def recover_incomplete_runs(self):
         # Crash-restart recovery: never misreport a partially generated run as complete.

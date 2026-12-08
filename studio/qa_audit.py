@@ -6,6 +6,7 @@ from functools import wraps
 import hashlib
 import json
 import uuid
+from .error_safety import sanitize_diagnostics
 
 _SUBJECT = ContextVar('qa_audit_subject', default={})
 
@@ -59,7 +60,7 @@ class QAAuditStore:
             connection.execute(
                 'INSERT INTO qa_live_events(created_at,run_id,kind,detail_json) VALUES(?,?,?,?)',
                 (datetime.now(timezone.utc).isoformat(), event.get('run_id', ''),
-                 event['kind'], json.dumps(event, ensure_ascii=False, allow_nan=False)),
+                 event['kind'], json.dumps(sanitize_diagnostics(event), ensure_ascii=False, allow_nan=False)),
             )
 
     def list_qa_events(self, *, after=None, before=None, limit=100, run_id='', final_only=False):

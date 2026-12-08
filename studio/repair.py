@@ -3,6 +3,7 @@ from dataclasses import replace
 import re
 import json
 from .quiz import Quiz
+from .error_safety import safe_error
 from .answer_enrichment import DETAIL_KEYS
 from .keys import get_keys
 from .krdict import KRDict,sense_overlap,lookup_headword
@@ -127,7 +128,7 @@ def repair_quiz(quiz,store,origin='',progress=None,proposer=None,dictionary=None
         except (BudgetExpired,RunCancelled):raise
         except (RuntimeError,ValueError,KeyError,TypeError,IndexError) as exc:
             # Only our validated messages/types, never raw HTTP URLs/credentials.
-            failures.append(provider+': '+str(exc)[:250])
+            failures.append(provider+': '+safe_error(exc,250))
             if getattr(exc,'retry_after',0) or not getattr(exc,'retryable',True):
                 return None,{'blocked':not getattr(exc,'retryable',True),'retry_after':getattr(exc,'retry_after',0)},failures[-4:]
     return None,None,failures[-4:] or ['Chưa có AI được cấu hình để đề xuất từ thay thế']
@@ -177,7 +178,7 @@ def replace_in_topic(quiz,store,origin='',progress=None,dictionary=None,proposer
                 return candidate,report,failures
             except (BudgetExpired,RunCancelled):raise
             except (RuntimeError,ValueError,KeyError,TypeError,IndexError) as exc:
-                failures.append(str(exc)[:220])
+                failures.append(safe_error(exc,220))
                 if getattr(exc,'retry_after',0) or not getattr(exc,'retryable',True):
                     return None,{'blocked':not getattr(exc,'retryable',True),
                                  'retry_after':getattr(exc,'retry_after',0)},failures[-4:]

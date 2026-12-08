@@ -14,6 +14,7 @@ import threading
 import time
 from .facebook import _protect,_unprotect,PageError
 from .rate_limits import default_cooldown
+from .error_safety import register_secrets, register_private_text
 
 PROVIDERS = ("gemini", "groq", "openrouter", "krdict")
 _LOCK = threading.RLock()
@@ -94,7 +95,9 @@ def _merge_keys(provider,settings):
     local = _split(settings.get(provider, []))
     environment = _split(os.getenv(provider.upper() + "_API_KEYS", ""))
     legacy = os.getenv(provider.upper() + "_API_KEY", "").strip()
-    return _split(local + environment + ([legacy] if legacy else []))[:MAX_PER_PROVIDER]
+    keys = _split(local + environment + ([legacy] if legacy else []))[:MAX_PER_PROVIDER]
+    register_secrets(keys)
+    return keys
 
 
 def key_counts():
@@ -117,6 +120,7 @@ def _save(data):
 
 
 def _save_locked(data):
+    register_private_text(json.dumps(data))
     path = _path()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")

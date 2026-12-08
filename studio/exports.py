@@ -10,6 +10,7 @@ import threading
 import time
 import uuid
 from .qa_audit import audited_run
+from .error_safety import safe_error, sanitize_diagnostics
 
 class ExportQueue:
     def __init__(self,service):
@@ -94,7 +95,7 @@ class ExportQueue:
                 try:result=self.service.repair_generated(qid,progress=progress)
                 except Exception as exc:
                     result={'id':qid,'status':'needs_review','repaired':False,
-                            'repair_issues':[str(exc)[:300] if isinstance(exc,(ValueError,BudgetExpired,KRDictError))
+                            'repair_issues':[safe_error(exc,300) if isinstance(exc,(ValueError,BudgetExpired,KRDictError))
                                              else type(exc).__name__]}
                 results.append(result)
                 self.service.store.update_production_run(jid,'running',results)
@@ -206,6 +207,7 @@ class ExportQueue:
                     mapping.pop(old,None)
 
     def _update(self,jid,**changes):
+        changes=sanitize_diagnostics(changes)
         with self._lock:
             if jid in self._jobs:
                 job=self._jobs[jid]
@@ -251,7 +253,7 @@ class ExportQueue:
                 pass
             self._update(jid,status="failed",
                   phase="Đã dừng do lỗi. Video hoàn tất vẫn được giữ.",
-                  error=str(exc)[:550])
+                  error=safe_error(exc,550))
         finally:
             with self._lock:
                 if self._running==jid:self._running=None

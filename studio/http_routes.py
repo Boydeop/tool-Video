@@ -14,6 +14,7 @@ from .youtube import YouTubeAccount
 from .instagram import InstagramAccount
 from .facebook import connect as connect_page, page_status
 from .models import list_models, selected_models, set_model, test_model
+from .error_safety import sanitize_diagnostics
 from .quiz import TOPICS
 from .scheduler import Scheduler
 from .voice import available, readiness as tts_readiness
@@ -42,6 +43,8 @@ def create_handler(service,export_queue,facebook_oauth,youtube,instagram):
             LOGGER.info("Request from %s: %s", self.client_address[0], fmt % args)
 
         def respond(self, status, data, mime="application/json"):
+            if mime=='application/json' and not isinstance(data,str):
+                data=sanitize_diagnostics(data)
             payload = (data if isinstance(data, str) else
                        json.dumps(data, ensure_ascii=False)).encode("utf-8")
             self.send_response(status)
@@ -458,7 +461,9 @@ def create_handler(service,export_queue,facebook_oauth,youtube,instagram):
                         int(raw.get("limit",20)),str(raw.get("theme","hanji")))
                 elif route == "/api/cache/clear":
                     self.require_idle()
-                    days=int(raw.get("older_than_days",0))
+                    days=raw.get("older_than_days")
+                    if type(days) is not int or not 0<=days<=3650:
+                        raise ValueError("Chọn rõ số ngày dọn cache (0 là tất cả), từ 0 đến 3650.")
                     if raw.get("confirmed") is not True:
                         raise ValueError("Bạn phải xác nhận xóa cache.")
                     result=service.clear_cache(days)

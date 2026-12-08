@@ -8,6 +8,7 @@ import random
 from dataclasses import dataclass
 from .quiz import TOPICS,LEVELS,FORMATS
 from .quality import inspect_quiz
+from .error_safety import safe_error
 
 @dataclass(frozen=True)
 class Plan:
@@ -140,7 +141,7 @@ def run_pipeline(service,plan:Plan,update,on_result=None,cancel=None,topics=None
                             raise
                         except Exception as exc:
                             generation_errors.append(type(exc).__name__+
-                                                     ": "+str(exc)[:200])
+                                                     ": "+safe_error(exc,200))
                             break
                         incoming=[qid for qid in generated.get("accepted",[])
                                   if qid not in inspected]
@@ -200,7 +201,7 @@ def run_pipeline(service,plan:Plan,update,on_result=None,cancel=None,topics=None
                                       ["Lỗi kiểm chứng: "+type(exc).__name__]})
                         if item.get('blocked') or item.get('retry_after'):break
                 except BudgetExpired as exc:
-                    generation_errors.append(str(exc))
+                    generation_errors.append(safe_error(exc))
                     stage("Dừng kiểm chứng vì quá thời gian cho chủ đề",.84)
             item["accepted"]=len(good)
             item["requires_review"]=problems
@@ -247,14 +248,14 @@ def run_pipeline(service,plan:Plan,update,on_result=None,cancel=None,topics=None
         except RunCancelled as exc:
             if not item["video"]:
                 item["status"]="cancelled"
-            item["reason"]=str(exc)
+            item["reason"]=safe_error(exc)
             stage("Đã dừng theo yêu cầu",.99)
             break
         except Exception as exc:
             if not item["video"]:
                 item["status"]="failed"
-            item["reason"]=type(exc).__name__+": "+str(exc)[:280]
-            stage("Lỗi: "+str(exc)[:120],.99)
+            item["reason"]=type(exc).__name__+": "+safe_error(exc,280)
+            stage("Lỗi: "+safe_error(exc,120),.99)
         finally:
             if on_result:on_result([dict(row) for row in results])
         if cancel is not None and cancel.is_set():

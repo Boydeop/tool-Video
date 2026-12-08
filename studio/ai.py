@@ -9,6 +9,7 @@ import urllib.request
 from contextlib import contextmanager
 from contextvars import ContextVar
 from .quiz import Quiz
+from .error_safety import safe_error
 from .keys import (next_key, rate_limited, request_key_order, mark_key_used,
                    get_keys, key_retry_after, pool_retry_after)
 from .rate_limits import retry_delay as _retry_delay, rate_limit_delay
@@ -129,7 +130,7 @@ def post(provider,url,payload,headers):
         delay=pool_retry_after(provider) if failure.status_code==429 and configured else failure.retry_after
         if failure.status_code==429 and delay>0:
             _progress(f'{label} · các key đều đang tạm nghỉ · thử lại sau {math.ceil(delay)}s')
-        error=ProviderError(str(failure)+f' Đã thử {attempted}/{total} key trong lượt này.',
+        error=ProviderError(safe_error(failure)+f' Đã thử {attempted}/{total} key trong lượt này.',
             retry_after=max(1,delay),status_code=failure.status_code,
             server_retry_after=failure.server_retry_after)
         error.keys_attempted=attempted;error.keys_total=total
@@ -172,7 +173,7 @@ def generate(provider,topic,level,count,recent,fmt="từ vựng"):
       +"Không lặp lại đáp án hoặc câu đã dùng sau đây: "+json.dumps(recent[-50:],ensure_ascii=False))
     if provider=="gemini":
         try:key=next_key(provider)
-        except RuntimeError as exc:raise ProviderError(str(exc),retry_after=getattr(exc,'retry_after',0)) from None
+        except RuntimeError as exc:raise ProviderError(safe_error(exc),retry_after=getattr(exc,'retry_after',0)) from None
         model=get_model("gemini")
         if not re.fullmatch(r"[\w.-]+",model):raise ProviderError("Invalid Gemini model")
         data=post(provider,"https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",
@@ -192,7 +193,7 @@ def generate(provider,topic,level,count,recent,fmt="từ vựng"):
             key="local"
         else:
             try:key=next_key(provider)
-            except RuntimeError as exc:raise ProviderError(str(exc),retry_after=getattr(exc,'retry_after',0)) from None
+            except RuntimeError as exc:raise ProviderError(safe_error(exc),retry_after=getattr(exc,'retry_after',0)) from None
         data=post(provider,url,{"model":get_model(provider) if provider!="ollama" else os.getenv(model_env,default),"temperature":0.85,
               "messages":[{"role":"user","content":prompt}]},{"Authorization":"Bearer "+key})
         content=response_text(provider,data)
@@ -232,6 +233,6 @@ def fallback(topic,level,count,recent,fmt="từ vựng",providers=None):
         check_budget()
         try:return provider,generate(provider,topic,level,count,recent,fmt)
         except (ProviderError,ValueError) as exc:errors.append((provider,exc))
-    raise ProviderError("Các dịch vụ AI chưa trả kết quả: "+" | ".join(p+': '+str(exc) for p,exc in errors),
+    raise ProviderError("Các dịch vụ AI chưa trả kết quả: "+" | ".join(p+': '+safe_error(exc) for p,exc in errors),
         retryable=any(getattr(exc,'retryable',True) for _,exc in errors),
         retry_after=max((getattr(exc,'retry_after',0) for _,exc in errors),default=0))

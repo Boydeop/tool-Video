@@ -13,6 +13,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from .error_safety import register_private_text
 
 class PageError(RuntimeError):
     pass
@@ -27,6 +28,7 @@ def _version():
     return version
 
 def _protect(data):
+    register_private_text(data)
     if os.name!="nt":
         return "plain:"+base64.b64encode(data.encode()).decode()
     # Windows DPAPI: encrypted to the current Windows user, not committed.
@@ -54,7 +56,9 @@ def _protect(data):
 
 def _unprotect(value):
     if value.startswith("plain:") and os.name!="nt":
-        return base64.b64decode(value[6:]).decode()
+        plain=base64.b64decode(value[6:]).decode()
+        register_private_text(plain)
+        return plain
     if not value.startswith("dpapi:") or os.name!="nt":
         raise PageError("Token không tương thích với tài khoản Windows hiện tại.")
     from ctypes import wintypes
@@ -75,6 +79,7 @@ def _unprotect(value):
         kernel.LocalFree.argtypes=[ctypes.c_void_p]
         kernel.LocalFree.restype=ctypes.c_void_p
         kernel.LocalFree(ctypes.cast(dest.pbData,ctypes.c_void_p))
+    register_private_text(plain)
     return plain
 
 def _read(path=None):

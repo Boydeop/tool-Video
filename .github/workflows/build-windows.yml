@@ -205,6 +205,14 @@ jobs:
             Invoke-WebRequest -Uri 'http://127.0.0.1:8765/api/database/legacy-export' -OutFile $legacyFile -TimeoutSec 15 -NoProxy
             python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); assert dict(c.execute('SELECT name,type FROM sqlite_master')).get('jobs')=='table'; assert c.execute('PRAGMA quick_check').fetchone()[0]=='ok'; c.close()" $legacyFile
             if ($LASTEXITCODE -ne 0) { throw 'Legacy database export is not a compatible SQLite file' }
+            New-Item -ItemType Directory -Force -Path $status.production.cache_dir | Out-Null
+            $cacheSentinel = Join-Path $status.production.cache_dir (('d' * 64) + '.mp3')
+            Set-Content -LiteralPath $cacheSentinel -Value 'synthetic cache sentinel' -Encoding utf8
+            $missingCacheAge = Invoke-WebRequest -Uri 'http://127.0.0.1:8765/api/cache/clear' -Method Post -ContentType 'application/json' -Body '{"confirmed":true}' -NoProxy -SkipHttpErrorCheck
+            if ($missingCacheAge.StatusCode -ne 400 -or -not (Test-Path $cacheSentinel)) {
+              throw 'Cache cleanup without explicit age must not delete files'
+            }
+            Remove-Item -LiteralPath $cacheSentinel
             $pages = Invoke-RestMethod -Uri "http://127.0.0.1:8765/api/facebook/oauth/pages" -TimeoutSec 5 -NoProxy
             if ($null -eq $pages.pages) { throw 'Facebook OAuth module missing from packaged EXE' }
             if ($uiSource -notmatch 'fbOAuth' -or $uiSource -notmatch 'crossPublishNow') {
@@ -240,6 +248,9 @@ jobs:
           make_latest: true
           generate_release_notes: false
           body: |
+            API dọn cache yêu cầu older_than_days là số nguyên 0..3650 và confirmed=true; thiếu trường không còn mặc định xóa tất cả.
+            Thêm lớp lọc key/token trong các trường lỗi trước khi cắt ngắn, lưu lịch sử và trả JSON. Che credential đã đọc, Bearer/Basic và tham số URL; giữ mã lỗi và thời gian chờ.
+            Tách thông báo DB/hàng đợi thành hai lớp và định dạng lại batch_runner.py. Kiểm thử lỗi giả lập có credential, dữ liệu cũ và request thiếu tuổi cache.
             Sửa dọn tất cả cache bỏ sót file có timestamp nhỉnh hơn đồng hồ ứng dụng trên Windows; lựa chọn theo ngày vẫn giữ bộ lọc tuổi và chỉ xóa file được nhận diện.
             Tách xuất DB tương thích thành các bước sao lưu, kiểm tra schema, chuyển view và tạm dừng lịch; dùng chung định nghĩa jobs/outbound_posts khi khởi tạo và xuất.
             Gom thông báo luồng khôi phục và hàng đợi vào messages.py. Hiển thị nguyên nhân thiếu key/quota KRDict ngay trên trạng thái dừng/chờ/thử lại.

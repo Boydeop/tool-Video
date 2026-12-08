@@ -769,3 +769,16 @@ Thông báo hàng đợi hiển thị nguyên nhân cụ thể khi bị chặn h
 bao gồm thiếu key và HTTP 429 của KRDict, kể cả khi đã hết lượt thử.
 KRDict không khả dụng chặn các câu chưa đạt kiểm chứng; MP4 đã dựng và lịch đăng
 của chúng không phụ thuộc vào một cuộc gọi KRDict mới.
+
+API POST /api/cache/clear yêu cầu confirmed=true và older_than_days là số nguyên
+0..3650. Giá trị 0 phải được gửi tường minh để chọn toàn bộ cache; thiếu trường,
+null, chuỗi hoặc boolean bị từ chối và không xóa file.
+
+Các trường chẩn đoán lỗi được lọc trước khi cắt ngắn, ghi vào lịch sử sản xuất
+và trả JSON cho giao diện. Bộ lọc nhận diện credential đã được ứng dụng đọc trong
+phiên, biến môi trường API của app, Bearer/Basic, nhãn key/token và query/fragment
+trong URL lỗi. Mã HTTP và thời gian chờ được giữ. Client AI/KRDict tiếp tục dùng
+thông báo HTTP cố định thay cho body lỗi nhà cung cấp; bộ lọc bảo vệ thêm các nhánh
+exception tổng quát. Bộ lọc chỉ áp dụng cho trường chẩn đoán, giữ nội dung bài,
+caption và URL sản phẩm. Dữ liệu lỗi cũ được lọc khi đọc/trả JSON; chức năng này
+không xóa dữ liệu đã ghi trong các bản SQLite hoặc log cũ.
