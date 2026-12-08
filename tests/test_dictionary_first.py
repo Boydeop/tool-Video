@@ -161,8 +161,11 @@ class ServiceBankTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             service=Service(root);qid=service.store.insert_question(source())
             initial={'status':'needs_review','dictionary_confirmed':4,'reviewer':{'available':False,'failure_kind':'format'}}
-            with patch('studio.dictionary_bank.repair_from_bank') as bank:
+            def official(word,**kwargs):
+                return {'exact':True,'entries':[{'word':word,'glosses':[source().answer_details(word)['meaning']],'target_code':'fixture-'+word}]}
+            with patch('studio.dictionary_bank.repair_from_bank') as bank, patch('studio.krdict.KRDict.lookup',side_effect=official):
                 result=service.repair_generated(qid,initial);bank.assert_not_called()
+            self.assertEqual(result['status'],'verified')
             self.assertEqual(result['dictionary_confirmed'],4);self.assertFalse(result['repaired'])
             self.assertEqual(service.store.get_questions([qid])[0],source())
 

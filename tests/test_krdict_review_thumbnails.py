@@ -6,7 +6,7 @@ from pathlib import Path
 import json
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock,patch
 
 from studio.krdict import parse_search,sense_overlap,KRDict,KRDictError
 from studio.review import verify_quiz,blind_review
@@ -79,12 +79,12 @@ class KRDictTests(unittest.TestCase):
             self.assertNotIn("a"*32,jsondata)
 
 class QAReviewTests(unittest.TestCase):
-    def test_strict_requires_dictionary_and_blind_reverse(self):
+    def test_strict_requires_all_dictionary_evidence(self):
         with tempfile.TemporaryDirectory() as td:
             store=Store(Path(td)/"test.sqlite3")
             verdict=verify_quiz(quiz(),store,dictionary=FakeDictionary(),reviewer=reviewer)
             self.assertEqual(verdict["outcome"],"verified")
-            self.assertEqual(verdict["tier"],"dictionary+blind_ai")
+            self.assertEqual(verdict["tier"],"dictionary_final")
             bad=verify_quiz(quiz(),store,dictionary=FakeDictionary(missing=True),
                             reviewer=reviewer)
             self.assertEqual(bad["outcome"],"needs_review")
@@ -95,15 +95,15 @@ class QAReviewTests(unittest.TestCase):
             ambiguous=verify_quiz(quiz(),store,dictionary=FakeDictionary(ambiguous=True),
                                   reviewer=reviewer)
             self.assertEqual(ambiguous["outcome"],"needs_review")
-    def test_reverse_judge_mismatch_blocks_even_if_dictionary_matches(self):
+    def test_ai_disagreement_cannot_override_krdict_final_result(self):
         with tempfile.TemporaryDirectory() as td:
             store=Store(Path(td)/"test.sqlite3")
             def wrong(q,p):
                 return {'topic_fit':True,"available":True,"selected":"맥주","ambiguous":False,
                         "conflicting_choices":[],"back_translation":"Bia"}
             result=verify_quiz(quiz(),store,dictionary=FakeDictionary(),reviewer=wrong)
-            self.assertIn("Hỏi ngược không chọn đáp án gốc",result["issues"])
-            self.assertEqual(result["outcome"],"needs_review")
+            self.assertEqual(result["final_validator"],"KRDict")
+            self.assertEqual(result["outcome"],"verified")
     def test_legacy_auto_approved_without_qa_can_be_rechecked(self):
         with tempfile.TemporaryDirectory() as td:
             service=Service(td)
@@ -183,3 +183,40 @@ class UIContract(unittest.TestCase):
             self.assertIn('id="'+name+'"',html)
 
 if __name__=="__main__":unittest.main()
+
+class KRDictFinalAuthorityTests(unittest.TestCase):
+    def test_final_approval_does_not_call_ai_or_require_ai_availability(self):
+        ai=Mock(side_effect=AssertionError('AI must not validate dictionary evidence'))
+        result=verify_quiz(quiz(),Mock(),dictionary=FakeDictionary(),reviewer=ai)
+        self.assertEqual(result['outcome'],'verified')
+        self.assertEqual(result['final_validator'],'KRDict')
+        from studio.qa_policy import certified
+        self.assertTrue(certified(quiz(),result))
+        ai.assert_not_called()
+
+    def test_ai_cannot_approve_missing_dictionary_headword(self):
+        ai=Mock(return_value={'available':True,'selected':quiz().correct,'topic_fit':True})
+        result=verify_quiz(quiz(),Mock(),dictionary=FakeDictionary(missing=True),reviewer=ai)
+        self.assertEqual(result['outcome'],'needs_review')
+        ai.assert_not_called()
+
+    def test_old_approvals_need_new_dictionary_check_without_changing_words(self):
+        from qa_fixtures import report_for
+        from studio.service import Service
+        from studio.qa_policy import certified
+        with tempfile.TemporaryDirectory() as root:
+            service=Service(root)
+            q=quiz()
+            qid=service.store.insert_question(q)
+            old=report_for(q);old['version']=5;old.pop('final_validator')
+            service.store.set_question_qa(qid,'verified',old,expected=q)
+            with service.store.db(immediate=True) as c:
+                c.execute("UPDATE questions SET status='approved' WHERE id=?",(qid,))
+                c.execute("DELETE FROM app_migrations WHERE name='krdict_final_v6'")
+            reopened=Service(root)
+            self.assertEqual(reopened.store.get_questions([qid])[0],q)
+            self.assertEqual(reopened.store.get_question_qa(qid)['outcome'],'stale')
+            self.assertIn(qid,[row['id'] for row in reopened.store.pending_verification()])
+            self.assertFalse(certified(q,old))
+            with self.assertRaises(ValueError):
+                reopened.require_dictionary_qa([qid])

@@ -154,10 +154,10 @@ def verify_quiz(quiz,store,generation_provider="",mode="strict",
     if mode not in ("strict","assisted"):raise ValueError("Invalid QA mode")
     mode="strict"  # Legacy assisted settings cannot bypass dictionary evidence.
     problems=inspect_quiz(quiz)
-    report={"version":5,"mode":mode,"outcome":"needs_review",
+    report={"version":6,"mode":mode,"outcome":"needs_review",
             "structural_issues":problems,"dictionary":{},"reviewer":{},
             "issues":[],"provenance":["KRDict headword and Vietnamese senses",
-                                     "blind AI reverse choice"]}
+                                     "KRDict final validation"]}
     if problems:
         report["issues"].extend(problems)
         return report
@@ -242,41 +242,16 @@ def verify_quiz(quiz,store,generation_provider="",mode="strict",
         report["tier"]="needs_review"
         report["reviewer"]={"available":False,"reason":"Skipped: dictionary gate failed"}
         return report
-    check_budget()
-    blind=(reviewer or blind_review)(quiz,generation_provider)
-    report["reviewer"]=blind
-    if not blind.get("available"):
-        errors=blind.get("errors",[])[:3]
-        report["issues"].append("AI reviewer chưa khả dụng: "+" | ".join(errors) if errors else
-                                "Không có xác nhận ngược từ AI reviewer")
-        report['blocked']=blind.get('blocked',False)
-        report['retry_after']=blind.get('retry_after',0)
-    else:
-        if blind.get("topic_fit") is not True:
-            report["issues"].append("AI chưa xác nhận câu và các đáp án thuộc đúng chủ đề")
-        if blind.get("ambiguous") or blind.get("conflicting_choices"):
-            report["issues"].append("AI phát hiện câu hỏi mơ hồ hoặc nhiều đáp án")
-        if blind.get("selected")!=quiz.correct:
-            report["issues"].append("Hỏi ngược không chọn đáp án gốc")
-        # The reviewer translates the chosen Korean back into Vietnamese;
-        # overlap is corroborative evidence, never a full semantic guarantee.
-        reverse=sense_overlap(quiz.short_clue,[blind.get("back_translation","")])
-        report["reverse_overlap"]=reverse
-        if reverse<0.55:
-            report["issues"].append("Dịch ngược chưa khớp cụm hỏi")
-    strict_dict_ok=(answer.get("supported",answer["exact"]) and answer["translations"] and
-                    answer["match_to_clue"]>=0.6)
-    ai_ok=(blind.get("available") and blind.get("topic_fit") is True and not blind.get("ambiguous") and
-           not blind.get("conflicting_choices") and
-           blind.get("selected")==quiz.correct and
-           report.get("reverse_overlap",0)>=0.55)
-    unsafe=any("Đáp án nhiễu" in x for x in report["issues"])
-    if ai_ok and not unsafe and not detail_issues and strict_dict_ok:
-        # No AI-only or component-based exception to the headword requirement.
-        report["outcome"]="verified"
-        report["tier"]="dictionary+blind_ai"
-        report["issues"]=[i for i in report["issues"]
-                          if not i.startswith("KRDict") and not i.startswith("Nghĩa KRDict")]
-    else:
+    # AI proposes content upstream. Only the dictionary evidence decides
+    # whether this final vocabulary check can authorize rendering.
+    report["final_validator"]="KRDict"
+    report["reviewer"]={"available":False,"reason":"Final validation uses KRDict"}
+    report["outcome"]="verified"
+    report["tier"]="dictionary_final"
+    from .qa_policy import certified
+    if report["issues"] or not certified(quiz,report):
+        report["outcome"]="needs_review"
         report["tier"]="needs_review"
+        if not report["issues"]:
+            report["issues"].append("KRDict chưa xác nhận đủ nguyên mục từ và nghĩa hiển thị của cả 4 đáp án")
     return report

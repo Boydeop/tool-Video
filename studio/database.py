@@ -174,6 +174,13 @@ class Store(BatchStore, QuestionMemory):
                             (row['id'],json.dumps({'issues':['Cần kiểm chứng nguyên mục từ KRDict cho cả 4 đáp án (QA v5).']}),utcnow()))
                 c.execute("INSERT INTO app_migrations VALUES('krdict_exact_v5')")
 
+            if not c.execute("SELECT 1 FROM app_migrations WHERE name='krdict_final_v6'").fetchone():
+                # Keep question content and old evidence for review. Existing
+                # approvals need a final dictionary check before a new export.
+                c.execute("""UPDATE question_qa SET outcome='stale' WHERE question_id IN (
+                    SELECT id FROM questions WHERE status IN ('approved','auto_approved'))""")
+                c.execute("INSERT INTO app_migrations VALUES('krdict_final_v6')")
+
             from .publication_schema import migrate_publications
             migrate_publications(c)
 
@@ -223,8 +230,8 @@ class Store(BatchStore, QuestionMemory):
             return [dict(row) for row in c.execute("""
                 SELECT q.id FROM questions q
                 LEFT JOIN question_qa qa ON qa.question_id=q.id
-                WHERE q.trashed=0 AND q.production_task='' AND q.provider!='manual' AND
-                  (q.status='draft' OR (q.status='auto_approved' AND
+                WHERE q.trashed=0 AND q.production_task='' AND
+                  (q.status='draft' OR (q.status IN ('auto_approved','approved') AND
                    (qa.outcome IS NULL OR qa.outcome IN ('not_checked','stale'))))
                 ORDER BY q.created_at DESC LIMIT ?""",(limit,))]
 
@@ -617,12 +624,12 @@ class Store(BatchStore, QuestionMemory):
 
     def apply_repair(self,qid,before,after,report,*,_topic_replacement=False):
         after.validate()
-        if report.get('outcome')!='verified' or report.get('mode')!='strict':
-            raise ValueError('Bản sửa chưa vượt qua kiểm chứng KRDict + AI strict')
+        from .qa_policy import certified
+        if not certified(after,report):
+            raise ValueError('Bản sửa chưa vượt qua kiểm chứng cuối cùng bằng KRDict')
         if _topic_replacement:
             from .qa_policy import certified
             if (not report.get('replacement') or not certified(after,report)
-                or report.get('reviewer',{}).get('topic_fit') is not True
                 or (before.topic,before.level)!=(after.topic,after.level)):
                 raise ValueError('Câu thay thế chưa có đủ bằng chứng KRDict và chủ đề')
         elif (before.topic,before.question,before.clue,before.level)!=(after.topic,after.question,after.clue,after.level):

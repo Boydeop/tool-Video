@@ -149,13 +149,14 @@ class Service:
         from contextlib import nullcontext
         before=self.store.repair_source(qid)
         with (nullcontext() if budget_active() else topic_budget(120)),ai_progress(progress):
+            if initial and initial.get('reviewer',{}).get('failure_kind')=='format':
+                final=self.verify_generated(qid,mode='strict')
+                return {**final,'repaired':False}
             initial=initial or self.verify_generated(qid,mode='strict')
             if initial['status']=='verified':
                 return {**initial,'repaired':False}
             if initial.get('blocked') or initial.get('retry_after'):
                 return {**initial,'repaired':False,'repair_issues':['Chờ dịch vụ kiểm chứng phục hồi; giữ nguyên câu và đáp án.']}
-            if initial.get('reviewer',{}).get('failure_kind')=='format' and initial.get('dictionary_confirmed')==4:
-                return {**initial,'repaired':False,'repair_issues':['KRDict đã có đủ 4 mục từ; AI reviewer cần trả đúng định dạng, giữ nguyên câu.']}
             bank_key=(before.topic,before.level)
             if bank_key not in self._dictionary_banks:
                 if len(self._dictionary_banks)>=8:self._dictionary_banks.pop(next(iter(self._dictionary_banks)))
@@ -164,8 +165,7 @@ class Service:
                 self.store.get_question_provider(qid),progress=progress,source_id=qid,
                 bank_state=self._dictionary_banks[bank_key])
             def held(report):
-                return bool(report and (report.get('blocked') or report.get('retry_after') or
-                    report.get('reviewer',{}).get('failure_kind')=='format'))
+                return bool(report and (report.get('blocked') or report.get('retry_after')))
             if candidate is None and not held(report):
                 candidate,report,more=repair_quiz(before,self.store,
                     self.store.get_question_provider(qid),progress=progress,source_id=qid)
@@ -279,7 +279,7 @@ class Service:
         questions=self.store.get_questions(ids)
         for qid,quiz in zip(ids,questions):
             if not certified(quiz,self.store.get_question_qa(qid)['report']):
-                raise ValueError("Cần kiểm chứng KRDict v5 cho cả bốn đáp án trước khi duyệt/xuất. Bấm Kiểm chứng & thay từ KRDict.")
+                raise ValueError("Cần kiểm chứng cuối cùng bằng KRDict v6 cho cả bốn đáp án trước khi duyệt/xuất. Bấm Kiểm chứng & thay từ KRDict.")
         return questions
 
     def approve_questions(self,ids,status="approved"):

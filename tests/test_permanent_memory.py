@@ -66,7 +66,7 @@ class PermanentMemoryTests(unittest.TestCase):
     def test_repairs_keep_old_and_new_answers(self):
         before=quiz();qid=self.store.insert_question(before)
         after=replace(before,correct='생수')
-        self.store.apply_repair(qid,before,after,{'outcome':'verified','mode':'strict'})
+        self.store.apply_repair(qid,before,after,report_for(after))
         for word in (before.correct,after.correct):
             with self.subTest(word=word),self.assertRaises(DuplicateQuestion):
                 self.store.insert_question(replace(quiz(),question='Một đề khác',correct=word))

@@ -45,8 +45,8 @@ const state={selection:new Set(),questions:[],trash:[],busy:false,activeRender:f
 const calls=[];
 function certify(q){
  q.correct='물';q.wrong1='차';q.wrong2='우유';q.wrong3='맥주';
- q.qa_report={version:5,mode:'strict',outcome:'verified',marker:'evidence',
-  dictionary:Object.fromEntries([q.correct,q.wrong1,q.wrong2,q.wrong3].map(w=>[w,{exact:true,translations:['fixture'],headword_codes:['fixture']}])) ,
+ q.qa_report={version:6,final_validator:'KRDict',mode:'strict',outcome:'verified',marker:'evidence',
+  dictionary:Object.fromEntries([q.correct,q.wrong1,q.wrong2,q.wrong3].map(w=>[w,{exact:true,match_to_displayed_meaning:1,match_to_clue:w===q.correct?1:0,translations:['fixture'],headword_codes:['fixture']}])) ,
   reviewer:{available:true,topic_fit:true,selected:q.correct,ambiguous:false,conflicting_choices:[]}};
  return q;
 }

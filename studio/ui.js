@@ -67,11 +67,12 @@ function selectedApproved(){
            (q.status==="approved"||q.status==="auto_approved")&&hasDictionaryEvidence(q)).map(q=>q.id)
 }
 function hasDictionaryEvidence(q){
- const r=q.qa_report||{},d=r.dictionary||{},judge=r.reviewer||{};
- return r.version>=5&&r.mode==="strict"&&r.outcome==="verified"&&judge.available===true&&
-   judge.selected===q.correct&&judge.topic_fit===true&&judge.ambiguous===false&&
+ const r=q.qa_report||{},d=r.dictionary||{};
+ return r.version>=6&&r.final_validator==="KRDict"&&r.mode==="strict"&&r.outcome==="verified"&&
    [q.correct,q.wrong1,q.wrong2,q.wrong3].every(word=>d[word]?.exact===true&&
-     d[word].translations?.length&&d[word].headword_codes?.some(Boolean));
+     d[word].translations?.length&&d[word].headword_codes?.some(Boolean)&&
+     d[word].match_to_displayed_meaning>=.6)&&d[q.correct].match_to_clue>=.6&&
+   [q.wrong1,q.wrong2,q.wrong3].every(word=>d[word].match_to_clue<.7);
 }
 function selectedForApproval(){
  return state.questions.filter(q=>state.selection.has(q.id)&&
@@ -167,17 +168,19 @@ function renderQuestions(){
        q.qa_outcome==="needs_review"?"AI tạo · Cần kiểm chứng":
        q.qa_outcome==="unavailable"?"AI tạo · API kiểm chứng lỗi":
        q.qa_outcome==="stale"?"Đã chỉnh sửa · Cần kiểm chứng":"AI tạo · Chưa kiểm chứng",
-       approved:"Đã duyệt tay",auto_approved:q.qa_outcome==="verified"?"AI kiểm chứng · Chưa xuất":
-         "Máy cũ · Chưa kiểm chứng",
+       approved:hasDictionaryEvidence(q)?"Đã duyệt · KRDict đã kiểm chứng":"Cần kiểm chứng lại bằng KRDict",auto_approved:q.qa_outcome==="verified"?(hasDictionaryEvidence(q)?"KRDict kiểm chứng · Chưa xuất":"Cần kiểm chứng lại bằng KRDict"):
+         "Cần kiểm chứng lại bằng KRDict",
        rendered:"Đã xuất video",rejected:"Đã từ chối"};
-   status.append(make("span",labels[q.status]||q.status,"status "+q.status));
+   const colorStatus=["approved","auto_approved"].includes(q.status)&&!hasDictionaryEvidence(q)?"draft":q.status;
+   status.append(make("span",labels[q.status]||q.status,"status "+colorStatus));
    if(q.qa_report?.dictionary_confirmed!==undefined)
      status.append(make("small","KRDict: "+q.qa_report.dictionary_confirmed+"/4 nguyên mục từ · "+
        (q.qa_outcome==="verified"?"QA đã đạt":"QA chưa đạt")));
    const reason=(q.qa_report?.issues||q.qa_report?.structural_issues||[]).slice(0,2).join("; ");
    if(reason)status.append(make("small","QA: "+reason));
    if(q.qa_report?.tier)status.append(make("small","Bằng chứng: "+
-     ({"dictionary+blind_ai":"KRDict + AI hỏi ngược",
+     ({"dictionary_final":"KRDict kiểm chứng cuối cùng",
+       "dictionary+blind_ai":"QA cũ · Cần kiểm chứng lại bằng KRDict",
        "dictionary_components+blind_ai":"Thành phần KRDict + AI kiểm tra cụm",
        "blind_ai_only":"AI hỏi ngược","needs_review":"Cần kiểm tra thêm"}[q.qa_report.tier]||q.qa_report.tier)));
    if(q.qa_report?.version>=5){

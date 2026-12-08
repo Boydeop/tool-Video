@@ -48,7 +48,7 @@ class ExactDictionaryTests(unittest.TestCase):
 
     def test_all_four_headwords_and_reverse_review_are_recorded(self):
         report=verify_quiz(quiz(),Mock(),dictionary=Mock(lookup=Mock(side_effect=dictionary)),reviewer=judge)
-        self.assertEqual(report['version'],5);self.assertEqual(report['outcome'],'verified')
+        self.assertEqual(report['version'],6);self.assertEqual(report['outcome'],'verified')
         self.assertTrue(all(r['exact'] and any(r['headword_codes']) for r in report['dictionary'].values()))
 
     def test_manual_approval_and_video_export_cannot_bypass_evidence(self):

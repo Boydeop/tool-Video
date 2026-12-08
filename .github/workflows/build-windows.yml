@@ -220,6 +220,9 @@ jobs:
           make_latest: true
           generate_release_notes: false
           body: |
+            KRDict là bước kiểm chứng cuối cùng cho nguyên mục từ và nghĩa của cả bốn lựa chọn.
+            AI tạo/đề xuất nội dung; kết quả AI hỏi ngược không quyết định chứng nhận xuất video.
+            Nhãn giao diện đổi thành KRDict kiểm chứng. QA cũ cần đối chiếu lại KRDict trước khi xuất tiếp.
             Tự sao lưu SQLite bằng Connection.backup() trước khi đổi jobs/outbound_posts thành view.
             File studio.pre-publication-queue.sqlite3 nằm cạnh studio.sqlite3, gồm dữ liệu đã commit trong WAL.
             Nếu thử migration lại, giữ backup cũ và tạo snapshot mới với hậu tố thời gian. Nếu backup mới lỗi thì dừng trước khi sửa schema.

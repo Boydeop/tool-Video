@@ -1,10 +1,11 @@
-"""One publication policy: four exact KRDict headwords plus blind review."""
-QA_VERSION=5
+"""One publication policy: KRDict is the final authority for all four headwords."""
+QA_VERSION=6
 
 
 def certified(quiz,report):
     if (not isinstance(report,dict) or not isinstance(report.get('version'),int) or report['version']<QA_VERSION
-        or report.get('outcome')!='verified' or report.get('mode')!='strict'):
+        or report.get('outcome')!='verified' or report.get('mode')!='strict'
+        or report.get('final_validator')!='KRDict'):
         return False
     evidence=report.get('dictionary',{})
     if not isinstance(evidence,dict):return False
@@ -15,7 +16,9 @@ def certified(quiz,report):
         if not (entry.get('exact') is True and isinstance(translations,list) and
                 any(isinstance(v,str) and v.strip() for v in translations) and isinstance(codes,list) and
                 any(isinstance(v,str) and v.strip() for v in codes)):return False
-    judge=report.get('reviewer',{})
-    if not isinstance(judge,dict):return False
-    return (judge.get('available') is True and judge.get('topic_fit') is True and judge.get('selected')==quiz.correct
-            and judge.get('ambiguous') is False and not judge.get('conflicting_choices'))
+        if not isinstance(entry.get('match_to_displayed_meaning'),(int,float)) or entry['match_to_displayed_meaning']<.6:
+            return False
+    correct=evidence[quiz.correct].get('match_to_clue')
+    wrong=[evidence[word].get('match_to_clue') for word in (quiz.wrong1,quiz.wrong2,quiz.wrong3)]
+    return (isinstance(correct,(int,float)) and correct>=.6 and
+            all(isinstance(score,(int,float)) and score<.7 for score in wrong))

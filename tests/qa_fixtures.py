@@ -1,7 +1,7 @@
 """Synthetic QA evidence for tests of media/storage, never live certification."""
 def report_for(quiz,**extra):
-    return {'version':5,'mode':'strict','outcome':'verified','tier':'dictionary+blind_ai',
-        'dictionary':{word:{'exact':True,'translations':[quiz.answer_details(word)['meaning'] or 'fixture'],
+    return {'version':6,'final_validator':'KRDict','mode':'strict','outcome':'verified','tier':'dictionary_final',
+        'dictionary':{word:{'exact':True,'match_to_displayed_meaning':1,'match_to_clue':1 if word==quiz.correct else 0,'translations':[quiz.answer_details(word)['meaning'] or 'fixture'],
                             'headword_codes':['fixture-'+word]}
                       for word in (quiz.correct,quiz.wrong1,quiz.wrong2,quiz.wrong3)},
         'reviewer':{'available':True,'selected':quiz.correct,'ambiguous':False,

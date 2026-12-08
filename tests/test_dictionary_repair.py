@@ -110,10 +110,10 @@ class RepairEngineTests(unittest.TestCase):
         candidate,_,_=self.call(proposer=Mock(return_value=replace(corrected(),wrong1_meaning='Máy bay')))
         self.assertIsNone(candidate)
 
-    def test_reverse_ai_rejection_keeps_proposal_unsaved(self):
+    def test_ai_disagreement_cannot_override_dictionary_confirmed_proposal(self):
         candidate,_,errors=self.call(reviewer=lambda q,p:{'topic_fit':True,'available':True,'selected':'말',
             'back_translation':'Ngựa','ambiguous':False,'conflicting_choices':[]})
-        self.assertIsNone(candidate);self.assertTrue(errors)
+        self.assertIsNotNone(candidate)
 
     def test_cancel_and_deadline_propagate(self):
         for failure in (RunCancelled,BudgetExpired):
@@ -151,10 +151,9 @@ class RepairPersistenceTests(unittest.TestCase):
             self.service.store.insert_question(replace(corrected(),question='Một câu hỏi khác'))
 
     def test_failed_qa_does_not_modify_original_or_create_revision(self):
-        with patch('studio.krdict.KRDict.lookup',side_effect=lookup),\
+        with patch('studio.krdict.KRDict.lookup',return_value={'exact':False,'entries':[]}),\
              patch('studio.repair.get_keys',return_value=['fake']),\
-             patch('studio.repair.propose',return_value=corrected()),\
-             patch('studio.review.blind_review',return_value={'available':False}):
+             patch('studio.repair.propose',return_value=corrected()):
             result=self.service.repair_generated(self.qid)
         self.assertFalse(result['repaired'])
         self.assertEqual(self.service.store.get_questions([self.qid])[0],original())

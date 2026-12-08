@@ -76,7 +76,7 @@ def repair_quiz(quiz,store,origin='',progress=None,proposer=None,dictionary=None
         if report['outcome']=='verified':
             changes=[{'field':key,'before':getattr(quiz,key),'after':getattr(aligned,key)}
                      for key in EDITABLE if getattr(quiz,key)!=getattr(aligned,key)]
-            report['repair']={'provider':'KRDict + blind AI','changes':changes,
+            report['repair']={'provider':'KRDict','changes':changes,
                               'meanings_source':'KRDict trans_word','romanization_source':'unchanged'}
             return aligned,report,[]
         if report.get('blocked') or report.get('retry_after'):
@@ -113,7 +113,7 @@ def repair_quiz(quiz,store,origin='',progress=None,proposer=None,dictionary=None
                                ' · Nghĩa theo KRDict: '+candidate.meaning))
             if inspect_quiz(candidate):raise ValueError('; '.join(inspect_quiz(candidate)))
             store.check_replacement_candidate(source_id,candidate)
-            if progress:progress('Kiểm chứng lại 4 đáp án và AI hỏi ngược')
+            if progress:progress('KRDict kiểm chứng cuối cùng cho cả 4 đáp án')
             report=verify_quiz(candidate,store,provider,mode='strict',dictionary=client,reviewer=reviewer)
             if report['outcome']=='verified':
                 changes=[{'field':key,'before':getattr(quiz,key),'after':getattr(candidate,key)}
@@ -166,8 +166,6 @@ def replace_in_topic(quiz,store,origin='',progress=None,dictionary=None,proposer
                     return None,report,report.get('issues',[])
                 if report['outcome']!='verified':
                     failures.extend(report.get('issues',[]));continue
-                if report['reviewer'].get('topic_fit') is not True:
-                    failures.append('AI hỏi ngược chưa xác nhận câu thay thế thuộc chủ đề');continue
                 if candidate==quiz:
                     failures.append('Đề xuất không thay đổi câu cũ');continue
                 changes=[{'field':field,'before':getattr(quiz,field),'after':getattr(candidate,field)}

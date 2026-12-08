@@ -152,7 +152,7 @@ def run_pipeline(service,plan:Plan,update,on_result=None,cancel=None,topics=None
                             if len(good)>=plan.per_video:
                                 break  # don't spend minutes checking surplus
                             inspected.add(qid)
-                            stage("Kiểm chứng KRDict + AI, câu "+
+                            stage("KRDict kiểm chứng cuối cùng, câu "+
                                   str(number)+"/"+str(len(incoming)),
                                   .20+.55*(number/max(1,len(incoming))))
                             quiz=service.store.get_questions([qid])[0]
@@ -189,7 +189,7 @@ def run_pipeline(service,plan:Plan,update,on_result=None,cancel=None,topics=None
                                 else:
                                     problems.append({"id":qid,"issues":
                                         (verdict.get("repair_issues",[])+verdict.get("issues",[])) or
-                                        ["Chưa đủ bằng chứng từ KRDict/AI"]})
+                                        ["Chưa đủ bằng chứng từ KRDict"]})
                             except (BudgetExpired,RunCancelled):
                                 raise
                             except Exception as exc:
