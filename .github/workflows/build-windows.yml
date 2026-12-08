@@ -180,6 +180,9 @@ jobs:
             if ($memory.permanent -ne $true -or $null -eq $memory.answers) {
               throw 'Permanent question memory missing from packaged EXE'
             }
+            if ($memory.automatic_backup.exists -ne $true -or -not (Test-Path $memory.automatic_backup.path)) {
+              throw 'Automatic compressed history backup missing from EXE'
+            }
             if ($uiSource -notmatch 'memorySummary' -or $uiSource -notmatch 'memoryImport') {
               throw 'Memory backup/restore controls missing from packaged EXE'
             }
@@ -192,6 +195,12 @@ jobs:
             $importBody = @{text=$backupText} | ConvertTo-Json -Compress
             $merged = Invoke-RestMethod -Uri "http://127.0.0.1:8765/api/memory/import" -Method Post -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($importBody)) -TimeoutSec 5 -NoProxy
             if ($merged.added -ne 0) { throw 'Memory backup merge should be idempotent' }
+            $compressedBackup = Invoke-WebRequest -Uri 'http://127.0.0.1:8765/api/memory/export?compressed=1' -TimeoutSec 5 -NoProxy
+            $compressedBytes = $compressedBackup.RawContentStream.ToArray()
+            if ($compressedBytes[0] -ne 31 -or $compressedBytes[1] -ne 139) { throw 'Compressed memory is not gzip' }
+            $compressedBody = @{gzip_base64=[Convert]::ToBase64String($compressedBytes)} | ConvertTo-Json -Compress
+            $compressedMerge = Invoke-RestMethod -Uri 'http://127.0.0.1:8765/api/memory/import' -Method Post -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($compressedBody)) -TimeoutSec 5 -NoProxy
+            if ($compressedMerge.added -ne 0) { throw 'Compressed memory merge should preserve existing history' }
             $pages = Invoke-RestMethod -Uri "http://127.0.0.1:8765/api/facebook/oauth/pages" -TimeoutSec 5 -NoProxy
             if ($null -eq $pages.pages) { throw 'Facebook OAuth module missing from packaged EXE' }
             if ($uiSource -notmatch 'fbOAuth' -or $uiSource -notmatch 'crossPublishNow') {
@@ -227,6 +236,9 @@ jobs:
           make_latest: true
           generate_release_notes: false
           body: |
+            Thêm bản nhớ tự động question-memory.jsonl.gz, nén lịch sử chữ và đáp án, không chứa video/âm thanh/API key.
+            Tự gộp khi mở app, lưu trước mỗi lần dựng và trước khi dọn cache. Hỗ trợ tải xuống và nhập lại JSONL/gzip.
+            Xóa MP4, thumbnail hoặc cache sau khi đăng xong không làm mất lịch sử chống lặp. Giữ thư mục data và file nhớ; chép bản nhớ ra nơi khác để dự phòng.
             Thêm nhật ký trực tiếp: KRDict kiểm chứng cuối cùng ĐẠT / CHƯA ĐẠT cho từng câu và trước khi dựng MP4.
             Nhật ký lưu trong SQLite, xem lại sau khi mở app, lọc theo lượt và phân trang lịch sử. Có bằng chứng JSON để tải xuống.
             Chi tiết gồm mã mục từ, nghĩa Việt, nguồn API/cache, thời gian và mã nội dung của các câu thực tế được dựng.

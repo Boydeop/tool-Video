@@ -8,6 +8,7 @@ __pycache__/
 *.mp4
 *.log
 keys.local.json
+question-memory*.jsonl*
 build/
 dist/
 *.spec

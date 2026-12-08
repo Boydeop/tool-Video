@@ -1243,6 +1243,10 @@ async function loadStatus(){
  state.batches=data.batches||[];
  const memory=data.question_memory||{};
  $("memorySummary").textContent=Number(memory.questions_seen||0)+" câu đã nhớ · "+Number(memory.prompts||0)+" cách hỏi · "+Number(memory.answers||0)+" đáp án";
+ const backup=memory.automatic_backup||{};
+ $("memoryBackup").textContent=backup.exists?"Bản nhớ tự động: "+backup.path+" · "+
+   (Number(backup.bytes)/1024).toFixed(1)+" KB · cập nhật "+new Date(backup.updated_at).toLocaleString("vi-VN"):
+   "Chưa có bản nhớ tự động.";
  state.productionRuns=data.production_runs||[];
  state.upcomingEvents=data.upcoming_events||[];
  state.youtube=data.youtube||{};state.instagram=data.instagram||{};
@@ -1267,8 +1271,16 @@ async function loadStatus(){
 }
 $("memoryImport").addEventListener("click",()=>run(async()=>{
  const file=$("memoryFile").files[0];
- if(!file||file.size>8000000)throw new Error("Chọn bản sao lưu JSONL không quá 8 MB.");
- const result=await api("/api/memory/import",{text:await file.text()});
+ if(!file||file.size>8000000)throw new Error("Chọn bản sao lưu JSONL / JSONL.gz không quá 8 MB.");
+ let payload;
+ if(file.name.toLowerCase().endsWith(".gz")){
+  const data=await new Promise((resolve,reject)=>{
+   const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",")[1]);
+   reader.onerror=()=>reject(new Error("Không đọc được file bộ nhớ."));reader.readAsDataURL(file);
+  });
+  payload={gzip_base64:data};
+ }else payload={text:await file.text()};
+ const result=await api("/api/memory/import",payload);
  notice("Đã gộp "+result.added+" mục; lịch sử cũ được giữ nguyên.","success");
  await loadStatus();
 }));

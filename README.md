@@ -685,3 +685,26 @@ QA thiếu, cũ hoặc chưa đạt vẫn chặn xuất video. AI không có quy
 
 API đọc nhật ký: GET /api/qa-log?final_only=1&limit=100. Dùng after cho các bản ghi mới,
 before cho trang cũ hơn, run_id để lọc lượt. Mỗi trang tối đa 200 bản ghi; không chứa API key.
+
+## Giữ bộ nhớ chống lặp khi xóa video/cache
+
+Lịch sử câu hỏi và đáp án nằm trong SQLite, độc lập với MP4 và âm thanh cache.
+App còn tự lưu file nén **question-memory.jsonl.gz** cạnh studio.sqlite3 khi mở app,
+trước mỗi lần dựng video và trước khi dọn cache. File này chỉ chứa lịch sử chữ;
+không chứa MP4, âm thanh hay API key. Ghi file tạm rồi thay thế nguyên tử để giữ
+bản sao trước đó khi ghi lỗi. Mở app sẽ tự gộp bản nhớ vào SQLite, không xóa lịch sử hiện có.
+
+Sau khi đăng xong trên các nền tảng cần dùng, không còn lịch chờ/đang xử lý và app
+không đang dựng/xem thử/đăng video, bạn có thể xóa MP4 và _thumbnail.jpg trong Explorer.
+Dùng nút Xóa cache ở Thiết lập & dọn dẹp để dọn âm thanh/preview được app nhận diện.
+Các bài đó vẫn bị bộ nhớ chống trùng chặn trong những lần tạo tiếp theo.
+
+Giữ thư mục dữ liệu của app, đặc biệt studio.sqlite3 và question-memory.jsonl.gz.
+Mục Bộ nhớ câu hỏi local hiển thị đường dẫn, dung lượng, ngày cập nhật và cho tải bản nén
+để giữ ở thư mục khác. Khi chuyển máy, đặt file nhớ nén vào thư mục dữ liệu trước khi mở app,
+hoặc dùng nút Gộp vào bộ nhớ hiện tại. Bản nhớ chỉ khôi phục chống lặp, không khôi phục
+video, thiết lập, API key hay lịch đăng. Giữ SQLite nếu muốn giữ cả các dữ liệu đó.
+
+GET /api/memory/export?compressed=1 tải gzip; endpoint cũ vẫn trả JSONL.
+POST /api/memory/import nhận text (JSONL) hoặc gzip_base64. Dashboard nhận file tối đa 8 MB
+và tối đa 64 MB sau giải nén; CLI vẫn hỗ trợ file lớn. Nhập lỗi không gộp dở dang.

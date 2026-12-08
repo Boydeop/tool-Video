@@ -55,6 +55,8 @@ class Service:
         os.environ["THSE_FACEBOOK_PATH"]=str(self.root/"facebook.local.json")
         self.production=Production(self.root)
         self.store=Store(self.root/"studio.sqlite3")
+        self.store.restore_memory_backup()
+        self.store.save_memory_backup()
 
     @contextmanager
     def production_scope(self,task):
@@ -344,6 +346,7 @@ class Service:
                                 ('headword_codes','translations','match_to_clue','match_to_displayed_meaning','cache_hit','fetched_at')}
                                  for word,entry in report.get('dictionary',{}).items()}})
         audit={**audit,'video':name,'manifest':manifest}
+        self.store.save_memory_backup()
         self.store.append_qa_event({**audit,'kind':'render_gate_passed','passed':True})
         try:
             completed=render(
@@ -524,6 +527,7 @@ class Service:
 
     @media_operation
     def clear_cache(self,days=0):
+        self.store.save_memory_backup()
         if not isinstance(days,int):raise ValueError("Invalid retention setting")
         media=CacheManager(self.production.settings()["cache_dir"]).clear(
             older_than_days=days,dry_run=False)

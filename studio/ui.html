@@ -431,13 +431,16 @@ YOUR_KRDICT_API_KEY</div></details>
     <div class="sectiontitle"><h2>Bộ nhớ câu hỏi local</h2></div>
     <strong id="memorySummary">Đang đọc…</strong>
     <p class="note">Lưu lịch sử câu, gợi ý và đáp án đã gặp. Xóa bản nháp, dọn cache hay thử lại video không xóa bộ nhớ. Chặn trùng văn bản và gần trùng; không bảo đảm mọi cách diễn đạt cùng nghĩa đều được nhận diện. Cần giữ và sao lưu dữ liệu để duy trì lịch sử.</p>
-    <a class="btn secondary" href="/api/memory/export" download="question-memory.jsonl">Tải bản sao lưu bộ nhớ</a>
-    <div class="field"><label for="memoryFile">Gộp bản sao lưu JSONL (tối đa 8 MB)</label><input type="file" id="memoryFile" accept=".jsonl"></div>
+    <p class="note" id="memoryBackup">Đang đọc bản nhớ tự động…</p>
+    <p class="note">App tự lưu thêm <b>question-memory.jsonl.gz</b> trong thư mục dữ liệu khi mở app, trước mỗi lần dựng video và trước khi dọn cache. File nén chỉ chứa lịch sử chữ, không có MP4, âm thanh hay API key. Khi mở app, bản này tự gộp lại vào bộ nhớ chống trùng.</p>
+    <a class="btn secondary" href="/api/memory/export?compressed=1" download="question-memory.jsonl.gz">Tải bản nhớ nén để giữ riêng / chuyển máy</a>
+    <div class="field"><label for="memoryFile">Gộp bản sao lưu JSONL / JSONL.gz (file tối đa 8 MB, sau giải nén tối đa 64 MB)</label><input type="file" id="memoryFile" accept=".jsonl,.gz"></div>
     <button class="btn outline" id="memoryImport">Gộp vào bộ nhớ hiện tại</button>
   </div>
   <div class="card">
     <div class="sectiontitle"><h2>🧹 Dọn bộ nhớ đệm và kiểm tra dữ liệu</h2></div>
     <p class="note">Chỉ xóa các file tạm được Studio nhận diện: TTS MP3 theo mã hash, mẫu đọc và preview video. Không xóa MP4 thành phẩm, câu hỏi, logo, key API, token hay lịch đăng.</p>
+    <p class="note">Sau khi đăng xong lên các nền tảng cần dùng và không còn lịch đang chờ/đang xử lý, bạn có thể xóa MP4 cùng ảnh <b>_thumbnail.jpg</b> trong Explorer. Lịch sử chống trùng vẫn còn dù file video biến mất. Giữ thư mục dữ liệu của app, đặc biệt <b>studio.sqlite3</b> và <b>question-memory.jsonl.gz</b>. Chỉ dọn khi app không đang dựng, xem thử hay đăng video.</p>
     <div class="fieldrow">
       <div class="field"><label>Dung lượng cache</label><strong id="cacheSize">Đang đọc…</strong><small id="cacheDetails"></small></div>
       <div class="field compact"><label for="cacheAge">Chỉ xóa file cũ hơn</label>

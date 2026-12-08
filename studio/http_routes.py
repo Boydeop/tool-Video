@@ -155,13 +155,15 @@ def create_handler(service,export_queue,facebook_oauth,youtube,instagram):
                     self.respond(200, service.store.memory_stats())
                 elif url.path == "/api/memory/export":
                     import tempfile
+                    compressed=parse_qs(url.query).get('compressed',['0'])[0]=='1'
+                    name='question-memory.jsonl.gz' if compressed else 'question-memory.jsonl'
                     with tempfile.TemporaryDirectory() as folder:
-                        path=Path(folder)/'question-memory.jsonl'
+                        path=Path(folder)/name
                         service.store.export_memory(path)
                         self.send_response(200)
-                        self.send_header('Content-Type','application/x-ndjson; charset=utf-8')
+                        self.send_header('Content-Type','application/gzip' if compressed else 'application/x-ndjson; charset=utf-8')
                         self.send_header('Content-Length',str(path.stat().st_size))
-                        self.send_header('Content-Disposition','attachment; filename="question-memory.jsonl"')
+                        self.send_header('Content-Disposition',f'attachment; filename="{name}"')
                         self.send_header('Cache-Control','no-store')
                         self.end_headers()
                         with path.open('rb') as stream:
@@ -332,16 +334,27 @@ def create_handler(service,export_queue,facebook_oauth,youtube,instagram):
                         confirmed=raw.get("confirmed") is True)
                 elif route == '/api/memory/import':
                     import tempfile
+                    import base64
                     text=raw.get('text')
-                    if not isinstance(text,str) or len(text.encode('utf-8'))>8_000_000:
-                        raise ValueError('Bản sao lưu bộ nhớ tối đa 8 MB qua dashboard; file lớn hơn dùng CLI.')
+                    encoded=raw.get('gzip_base64')
+                    if encoded is not None:
+                        if not isinstance(encoded,str) or text is not None:
+                            raise ValueError('Chỉ chọn một file sao lưu bộ nhớ.')
+                        try:payload=base64.b64decode(encoded,validate=True)
+                        except ValueError:raise ValueError('File gzip không hợp lệ.') from None
+                    elif isinstance(text,str):payload=text.encode('utf-8')
+                    else:raise ValueError('Chọn bản sao lưu JSONL hoặc JSONL.gz.')
+                    if len(payload)>8_000_000:
+                        raise ValueError('File sao lưu tối đa 8 MB qua dashboard; file lớn hơn dùng CLI.')
                     with tempfile.TemporaryDirectory() as folder:
-                        path=Path(folder)/'import.jsonl'
+                        path=Path(folder)/('import.jsonl.gz' if encoded is not None else 'import.jsonl')
                         # Preserve uploaded CRLF verbatim: Windows text-mode
                         # translation would turn CRLF into CRCRLF and introduce
                         # blank JSONL records when opened with universal newlines.
-                        path.write_bytes(text.encode('utf-8'))
-                        result=service.store.import_memory(path)
+                        path.write_bytes(payload)
+                        try:result=service.store.import_memory(path,max_uncompressed_bytes=64_000_000)
+                        except (OSError,EOFError):raise ValueError('Không đọc được file sao lưu gzip.') from None
+                        service.store.save_memory_backup()
                 elif route == "/api/generate":
                     level = str(raw.get("level", "TOPIK 1"))
                     count = int(raw.get("count", 6))
