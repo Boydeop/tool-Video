@@ -147,7 +147,7 @@ A Windows GitHub Actions workflow creates a standalone desktop EXE containing Py
 
 ## Multiple API keys
 
-The local dashboard has a key pool section. Enter multiple keys separated by commas for Gemini, Groq or OpenRouter, and save. Keys are stored in a LOCAL keys.local.json file, excluded from Git. The file is plaintext on the user's computer; use Windows account/file permissions and do not expose the dashboard publicly. Alternatively configure GEMINI_API_KEYS, GROQ_API_KEYS, OPENROUTER_API_KEYS or the single-key env vars. Requests rotate keys round-robin within a provider. HTTP 429 activates a provider-wide cooldown rather than using another key to bypass the rate limit. Provider fallback remains available.
+The local dashboard has a key pool section. Enter multiple keys separated by commas for Gemini, Groq or OpenRouter, and save. Keys are stored in a LOCAL keys.local.json file, excluded from Git. Windows encrypts the file with DPAPI for the current user; non-Windows files use owner-only permissions. Do not expose the dashboard publicly. Alternatively configure GEMINI_API_KEYS, GROQ_API_KEYS, OPENROUTER_API_KEYS or the single-key env vars. Requests rotate keys round-robin within a provider. HTTP 429 cools down only the affected credential and tries the next ready key once. Retry-After and Gemini RetryInfo are respected. If every key is limited, production waits until the earliest key is ready. Keys in the same Gemini project may share quota, so additional keys do not necessarily increase capacity. Provider fallback remains available.
 
 ## Vietnamese and Korean voice
 
@@ -207,8 +207,8 @@ Gemini 2.5 Flash-Lite may return HTTP 404 for some newly created projects even
 with a valid key. Use list models to see models accessible to your key. The model
 list can include paid-only models; neither listing nor successful testing proves
 a free tier. Model test makes a real short API generation request and consumes
-some tokens. HTTP 429 causes a provider-level cooldown and must not be bypassed
-through key rotation. Each key may have different model entitlements, so test the
+some tokens. HTTP 429 puts the affected key on cooldown; model discovery can
+try other ready keys. An explicit model/key test always uses the selected key. Each key may have different model entitlements, so test the
 keys you intend to use before producing large batches.
 
 v0.3.1 EXE is built by Windows GitHub Actions and smoke-tests that the bundled
@@ -662,8 +662,8 @@ Không có từ đúng nghĩa thì tìm câu thay thế trong cùng chủ đề,
 và lưu lịch sử. Duyệt tay không bỏ qua yêu cầu trước khi xuất video.
 
 Gemini 503 thử lần lượt các key còn lại trong pool cho tạo câu/QA/sửa/SEO,
-hiển thị số key đang thử. Giữ giới hạn thời gian, Retry-After và nghỉ toàn
-provider khi 429. Câu cũ thiếu QA v5 cần kiểm chứng lại; video đã xuất giữ nguyên.
+hiển thị vị trí key đang thử. Bản mới giữ giới hạn thời gian, Retry-After và
+RetryInfo; khi 429 chỉ nghỉ key bị giới hạn, dùng key còn sẵn sàng trong pool. Câu cũ thiếu QA v5 cần kiểm chứng lại; video đã xuất giữ nguyên.
 Xem [quy tắc và kiểm chứng v1.6.0](QA_V160.md).
 
 ## v1.6.1 · Lấy mục từ KRDict trước khi chọn câu thay thế

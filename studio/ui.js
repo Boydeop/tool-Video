@@ -479,8 +479,10 @@ function populateModels(){
 function updateModelPanel(){
  const provider=currentModelProvider();
  const model=state.models[provider]||"chưa chọn";
- const n=(state.providers[provider]||{}).keys||0;
- $("modelSummary").textContent="Đang dùng: "+model+" · "+n+" API key đã lưu cho "+provider+".";
+ const pool=state.providers[provider]||{},n=pool.keys||0;
+ $("modelSummary").textContent="Đang dùng: "+model+" · "+n+" API key đã lưu cho "+provider+
+   " · "+(pool.available_keys??n)+" sẵn sàng · "+(pool.cooling_keys||0)+" đang chờ hạn mức"+
+   (pool.cooldown_seconds?" · có key dùng lại sau "+pool.cooldown_seconds+"s":"")+".";
  const keySelector=$("modelKeyIndex"),keep=keySelector.value;
  keySelector.replaceChildren();
  for(let i=1;i<=n;i++){const o=make("option","API key #"+i);o.value=String(i);keySelector.append(o)}

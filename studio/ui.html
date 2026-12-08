@@ -273,7 +273,7 @@
  <section class="panel" id="panel-keys">
   <div class="card">
    <div class="sectiontitle"><h2>Thiết lập API Key</h2><span class="pill">Chỉ lưu trên máy bạn</span></div>
-   <p class="note">Dùng API key cá nhân của Gemini, Groq hoặc OpenRouter. Hệ thống sẽ chọn key hợp lệ theo vòng, không vượt giới hạn sử dụng của nhà cung cấp.</p>
+   <p class="note">Dùng API key cá nhân của Gemini, Groq hoặc OpenRouter. Hệ thống xoay vòng các key sẵn sàng; key bị HTTP 429 sẽ chờ hạn mức riêng. Các key cùng dự án Gemini có thể dùng chung hạn mức.</p>
    <div class="keygrid">
     <div class="keybox"><strong>Gemini</strong><em id="keyGemini">0</em><small>key đã nhận</small></div>
     <div class="keybox"><strong>Groq</strong><em id="keyGroq">0</em><small>key đã nhận</small></div>

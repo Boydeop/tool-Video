@@ -220,6 +220,10 @@ jobs:
           make_latest: true
           generate_release_notes: false
           body: |
+            Sửa xoay API key: HTTP 429 chỉ tạm nghỉ key bị giới hạn; tự chuyển sang key còn sẵn sàng.
+            Tôn trọng Retry-After và Gemini RetryInfo. Khi mọi key bị giới hạn, chờ key có thể dùng lại sớm nhất.
+            Tiến trình hiển thị đúng vị trí key trong pool và số lần thử. Mục API & Model hiện số key sẵn sàng/đang chờ.
+            Các key cùng dự án Gemini có thể dùng chung quota; thêm key trong cùng dự án không tự tăng hạn mức.
             KRDict là bước kiểm chứng cuối cùng cho nguyên mục từ và nghĩa của cả bốn lựa chọn.
             AI tạo/đề xuất nội dung; kết quả AI hỏi ngược không quyết định chứng nhận xuất video.
             Nhãn giao diện đổi thành KRDict kiểm chứng. QA cũ cần đối chiếu lại KRDict trước khi xuất tiếp.

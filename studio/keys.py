@@ -2,10 +2,11 @@
 
 Windows key files are DPAPI encrypted per Windows user; existing plaintext
 files migrate on first access. Non-Windows files are chmod 0600.
-We obey provider-level rate-limit cooldown (HTTP 429), not rotate to evade limits.
+Rate limits cool down the affected credential; ready keys remain usable.
 """
 from __future__ import annotations
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -17,6 +18,7 @@ PROVIDERS = ("gemini", "groq", "openrouter", "krdict")
 _LOCK = threading.RLock()
 _CURSOR = {}
 _BLOCKED_UNTIL = {}
+_KEY_BLOCKED_UNTIL = {}
 MAX_PER_PROVIDER = 30
 MAX_TXT_BYTES = 64 * 1024
 
@@ -212,16 +214,36 @@ def import_txt(text, default_provider="gemini", replace=False):
     }
 
 
+class KeyPoolUnavailable(RuntimeError):
+    def __init__(self, provider, retry_after):
+        self.retry_after = max(1, math.ceil(retry_after))
+        super().__init__(f"{provider}: tất cả API key đang tạm nghỉ; thử lại sau {self.retry_after}s.")
+
+
+def key_retry_after(provider, key):
+    with _LOCK:
+        return max(0, _BLOCKED_UNTIL.get(provider, 0) - time.monotonic(),
+                   _KEY_BLOCKED_UNTIL.get((provider, key), 0) - time.monotonic())
+
+
+def pool_retry_after(provider):
+    with _LOCK:
+        keys = get_keys(provider)
+        return min((key_retry_after(provider, key) for key in keys), default=0)
+
+
 def next_key(provider):
     with _LOCK:
-        if time.monotonic() < _BLOCKED_UNTIL.get(provider, 0):
-            raise RuntimeError("Nhà cung cấp đang tạm nghỉ sau giới hạn yêu cầu.")
         keys = get_keys(provider)
         if not keys:
             raise RuntimeError("Chưa cấu hình API key cho " + provider)
-        index = _CURSOR.get(provider, 0) % len(keys)
-        _CURSOR[provider] = index + 1
-        return keys[index]
+        start = _CURSOR.get(provider, 0) % len(keys)
+        for offset in range(len(keys)):
+            index = (start + offset) % len(keys)
+            if key_retry_after(provider, keys[index]) == 0:
+                _CURSOR[provider] = index + 1
+                return keys[index]
+        raise KeyPoolUnavailable(provider, pool_retry_after(provider))
 
 
 def request_key_order(provider,first):
@@ -239,16 +261,26 @@ def mark_key_used(provider,key):
         if key in keys:_CURSOR[provider]=(keys.index(key)+1)%len(keys)
 
 
-def rate_limited(provider, seconds=120):
+def rate_limited(provider, seconds=120, *, key=None):
     with _LOCK:
-        _BLOCKED_UNTIL[provider] = max(_BLOCKED_UNTIL.get(provider, 0), time.monotonic() + seconds)
+        blocked = _BLOCKED_UNTIL if key is None else _KEY_BLOCKED_UNTIL
+        identity = provider if key is None else (provider, key)
+        now = time.monotonic()
+        for expired in [item for item, until in blocked.items() if until <= now]:
+            del blocked[expired]
+        blocked[identity] = max(blocked.get(identity, 0), now + seconds)
 
 
 def readiness():
-    now = time.monotonic()
     with _LOCK:
         settings=_settings()
-        return {provider: {
-            "keys": len(_merge_keys(provider,settings)),
-            "cooldown_seconds": max(0, int(_BLOCKED_UNTIL.get(provider, 0) - now))
-        } for provider in PROVIDERS}
+        result = {}
+        for provider in PROVIDERS:
+            delays = [key_retry_after(provider, key) for key in _merge_keys(provider, settings)]
+            result[provider] = {
+                "keys": len(delays),
+                "available_keys": sum(delay == 0 for delay in delays),
+                "cooling_keys": sum(delay > 0 for delay in delays),
+                "cooldown_seconds": math.ceil(min(delays, default=0))
+            }
+        return result

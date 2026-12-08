@@ -59,7 +59,7 @@ class ModelsTests(unittest.TestCase):
             self.assertEqual(found[0]["id"],"vendor/free:free")
             self.assertTrue(found[0]["free"])
 
-    def test_can_try_next_key_for_401_but_not_for_429(self):
+    def test_can_try_next_key_for_401_and_429(self):
         from studio.models import ModelError
         error=ModelError("HTTP 401: no permission")
         response={"data":[{"id":"llama-3.1-8b-instant","active":True}]}
@@ -69,7 +69,7 @@ class ModelsTests(unittest.TestCase):
         with patch("studio.models.get_keys",return_value=["first","second"]),\
              patch("studio.models._get_json",side_effect=ModelError("HTTP 429: cooldown")) as get:
             with self.assertRaises(ModelError):list_models("groq")
-            self.assertEqual(get.call_count,1)
+            self.assertEqual(get.call_count,2)
 
     def test_model_generation_uses_saved_id(self):
         row={"topic":"Gia đình","question":"Mẹ","correct":"어머니",

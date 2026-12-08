@@ -14,7 +14,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from .keys import get_keys, rate_limited
+from .keys import get_keys, rate_limited, key_retry_after, mark_key_used
+from .rate_limits import rate_limit_delay
 # KRDict accepts an API key, but is a dictionary, never a text-generation model.
 MODEL_PROVIDERS = ("gemini", "groq", "openrouter")
 
@@ -27,7 +28,10 @@ SETTINGS_LOCK = threading.RLock()
 MAX_RESPONSE_BYTES = 2_000_000
 
 class ModelError(RuntimeError):
-    pass
+    def __init__(self, message, *, status_code=None, retry_after=0):
+        self.status_code = status_code
+        self.retry_after = retry_after
+        super().__init__(message)
 
 def _settings_path():
     path = os.getenv("THSE_MODELS_FILE", "").strip()
@@ -115,8 +119,11 @@ def _read_json(provider, req):
         return data
     except urllib.error.HTTPError as exc:
         if exc.code == 429:
-            rate_limited(provider, 120)
-            raise ModelError("HTTP 429: dịch vụ đang giới hạn số yêu cầu, vui lòng thử lại sau.") from exc
+            delay = rate_limit_delay(exc)
+            key = req.get_header('X-goog-api-key') if provider == 'gemini' else req.get_header('Authorization', '').removeprefix('Bearer ')
+            rate_limited(provider, delay, key=key or None)
+            raise ModelError("HTTP 429: key đang tạm nghỉ sau giới hạn yêu cầu.",
+                             status_code=429, retry_after=delay) from None
         if exc.code in (401, 403):
             raise ModelError(f"HTTP {exc.code}: key không có quyền với dịch vụ này.") from exc
         if exc.code == 404:
@@ -193,7 +200,7 @@ def _list_with_key(provider, key):
     return rows
 
 def list_models(provider):
-    """List models from authenticated APIs; 429 never triggers key hopping.
+    """List models using a ready credential; skip individually limited keys.
 
     401/403 may try the next user-owned key because the first could be invalid.
     Model availability is per project; another key may still have less access.
@@ -204,7 +211,10 @@ def list_models(provider):
         raise ModelError("Chưa nhập API key cho " + provider + ".")
     errors = []
     for index, key in enumerate(keys):
+        if key_retry_after(provider, key) > 0:
+            continue
         try:
+            mark_key_used(provider, key)
             rows = _list_with_key(provider, key)
             unique = {row["id"]: row for row in rows}
             results = list(unique.values())
@@ -214,12 +224,13 @@ def list_models(provider):
             return {"provider": provider, "models": results, "count": len(results),
                     "key_position": index + 1, "selected": get_model(provider)}
         except ModelError as exc:
-            errors.append(str(exc))
-            if "HTTP 429" in str(exc):
+            errors.append(exc)
+            if not any(f"HTTP {code}" in str(exc) for code in (401, 403, 429)):
                 break
-            if "HTTP 401" not in str(exc) and "HTTP 403" not in str(exc):
-                break
-    raise ModelError(errors[-1] if errors else "Không thể tải danh sách model.")
+    if not errors:
+        delay = min(key_retry_after(provider, key) for key in keys)
+        raise ModelError("Tất cả key đang tạm nghỉ; chờ rồi tải lại danh sách model.", retry_after=delay)
+    raise errors[-1]
 
 def test_model(provider, model, key_position=1):
     """Send a tiny real generation request; costs tokens and may be rate-limited."""
@@ -235,6 +246,10 @@ def test_model(provider, model, key_position=1):
     if not 1 <= position <= len(keys):
         raise ValueError("API key được chọn không tồn tại trong pool.")
     key = keys[position - 1]
+    delay = key_retry_after(provider, key)
+    if delay > 0:
+        raise ModelError("Key đã chọn đang tạm nghỉ sau giới hạn yêu cầu; vui lòng thử lại sau.",
+                         status_code=429, retry_after=delay)
     if provider == "gemini":
         url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent"
         payload = {"contents": [{"parts": [{"text": "Trả lời một chữ: OK"}]}],

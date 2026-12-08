@@ -110,6 +110,8 @@ class GeminiKeyTests(unittest.TestCase):
             'GEMINI_API_KEY':'','GEMINI_API_KEYS':''});self.env.start();self.addCleanup(self.env.stop)
         from studio import keys
         keys._BLOCKED_UNTIL.clear();keys._CURSOR.clear()
+        self.key_cooldowns=patch.dict(keys._KEY_BLOCKED_UNTIL,{},clear=True)
+        self.key_cooldowns.start();self.addCleanup(self.key_cooldowns.stop)
         write_keys('gemini',['key-one','key-two','key-three'])
 
     def response(self):return io.BytesIO(b'{"ok":true}')
@@ -142,11 +144,12 @@ class GeminiKeyTests(unittest.TestCase):
         self.assertEqual(network.call_count,3);self.assertEqual(error.exception.keys_attempted,3)
         for key in ['key-one','key-two','key-three']:self.assertNotIn(key,str(error.exception))
 
-    def test_429_stops_entire_provider_without_trying_other_keys(self):
-        with patch('studio.ai.urllib.request.urlopen',side_effect=self.error(429)) as network:
-            with self.assertRaises(ProviderError):self.request()
-        self.assertEqual(network.call_count,1)
-        with self.assertRaises(RuntimeError):next_key('gemini')
+    def test_429_cools_only_failed_key_and_tries_next(self):
+        with patch('studio.ai.urllib.request.urlopen',side_effect=[self.error(429),self.response()]) as network:
+            self.assertTrue(self.request()['ok'])
+        self.assertEqual([c.args[0].get_header('X-goog-api-key') for c in network.call_args_list],['key-one','key-two'])
+        self.assertEqual(next_key('gemini'),'key-three')
+        self.assertEqual(next_key('gemini'),'key-two')
 
     def test_503_retry_after_is_honored_before_next_key(self):
         with patch('studio.ai.urllib.request.urlopen',side_effect=[self.error(503,{'Retry-After':'2'}),self.response()]), \
@@ -174,12 +177,15 @@ class GeminiKeyTests(unittest.TestCase):
                 'description':'Cùng học những từ tiếng Hàn về đồ uống qua câu hỏi trắc nghiệm thú vị dành cho người mới bắt đầu.',
                 'hashtags':['HocTiengHan']})]
         for name,call,payload in cases:
-            with self.subTest(workflow=name):
-                write_keys('gemini',['key-one','key-two','key-three'])
-                response=io.BytesIO(json.dumps({'candidates':[{'content':{'parts':[{'text':json.dumps(payload)}]}}]}).encode())
-                with patch('studio.ai.urllib.request.urlopen',side_effect=[self.error(503),response]) as network:
-                    call()
-                self.assertEqual([c.args[0].get_header('X-goog-api-key') for c in network.call_args_list],['key-one','key-two'])
+            for status in (503,429):
+                with self.subTest(workflow=name,status=status):
+                    from studio import keys
+                    keys._KEY_BLOCKED_UNTIL.clear()
+                    write_keys('gemini',['key-one','key-two','key-three'])
+                    response=io.BytesIO(json.dumps({'candidates':[{'content':{'parts':[{'text':json.dumps(payload)}]}}]}).encode())
+                    with patch('studio.ai.urllib.request.urlopen',side_effect=[self.error(status),response]) as network:
+                        call()
+                    self.assertEqual([c.args[0].get_header('X-goog-api-key') for c in network.call_args_list],['key-one','key-two'])
 
 class HeadwordSenseTests(unittest.TestCase):
     def test_repair_selects_one_matching_translation_from_multi_gloss_headword(self):

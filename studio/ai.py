@@ -1,4 +1,4 @@
-"""Multiple user-owned API keys with fair rotation and provider-level 429 cooldown."""
+"""Round-robin API keys with bounded failover and individual 429 cooldowns."""
 import json
 import math
 import os
@@ -8,10 +8,10 @@ import urllib.error
 import urllib.request
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
 from .quiz import Quiz
-from .keys import next_key, rate_limited, request_key_order, mark_key_used
+from .keys import (next_key, rate_limited, request_key_order, mark_key_used,
+                   get_keys, key_retry_after, pool_retry_after)
+from .rate_limits import retry_delay as _retry_delay, rate_limit_delay
 from .models import get_model
 from .run_limits import network_timeout, check_budget, budget_active, remaining_seconds
 
@@ -49,18 +49,6 @@ def generation_guidance(qa_mode,issues=()):
     finally:_GUIDANCE.reset(token)
 
 
-def _retry_delay(headers,default):
-    value=headers.get('Retry-After','') if headers else ''
-    try:seconds=float(value)
-    except (ValueError,TypeError):
-        try:
-            point=parsedate_to_datetime(value)
-            if point.tzinfo is None:point=point.replace(tzinfo=timezone.utc)
-            seconds=(point-datetime.now(timezone.utc)).total_seconds()
-        except (ValueError,TypeError,OverflowError):seconds=default
-    if not math.isfinite(seconds) or seconds<0:seconds=default
-    return max(default,seconds)
-
 class ProviderError(RuntimeError):
     def __init__(self,message,*,retryable=True,retry_after=0,status_code=None,server_retry_after=0):
         self.status_code=status_code
@@ -78,9 +66,13 @@ def _post_once(provider,url,payload,headers,timeout):
         return json.loads(raw)
     except urllib.error.HTTPError as exc:
         if exc.code==429:
-            delay=_retry_delay(exc.headers,120)
-            rate_limited(provider,delay)
-            raise ProviderError(provider+" HTTP 429: dịch vụ đang giới hạn yêu cầu; đã tạm nghỉ toàn provider",retry_after=delay) from None
+            delay=rate_limit_delay(exc)
+            key=next((value if name.lower()=='x-goog-api-key' else value.removeprefix('Bearer ')
+                      for name,value in headers.items()
+                      if name.lower() in ('x-goog-api-key','authorization')),None)
+            rate_limited(provider,delay,key=key)
+            raise ProviderError(provider+" HTTP 429: key đã chạm giới hạn yêu cầu và đang tạm nghỉ",
+                                retry_after=delay,status_code=429) from None
         if exc.code==404:
             raise ProviderError(provider+" HTTP 404: model không khả dụng với key này. Vào API Key TXT → Chọn model để thay đổi.",retryable=False) from None
         if exc.code in (401,403):
@@ -102,39 +94,52 @@ def _wait_before_retry(seconds):
 
 
 def post(provider,url,payload,headers):
-    """On Gemini 503 try every remaining owned key once; 429 never rotates."""
-    key_header=next((name for name in headers if name.lower()=='x-goog-api-key'),None)
-    first=headers.get(key_header) if key_header else None
-    keys=request_key_order(provider,first) if provider=='gemini' and first else [first]
+    """Try ready keys once on 429; retain bounded Gemini 503 failover."""
+    key_header=next((name for name in headers if name.lower() in ('x-goog-api-key','authorization')),None)
+    first=headers[key_header].removeprefix('Bearer ') if key_header else None
+    keys=request_key_order(provider,first) if provider!='ollama' and first else [first]
+    configured=get_keys(provider) if first and provider!='ollama' else []
+    total=len(configured) or len(keys)
+    label={'gemini':'Gemini','groq':'Groq','openrouter':'OpenRouter'}.get(provider,provider)
     deadline=time.monotonic()+120
     failure=None;attempted=0
     for index,key in enumerate(keys):
         check_budget()
+        if key and key_retry_after(provider,key)>0:continue
         remaining=min(deadline-time.monotonic(),remaining_seconds() or 120)
         if remaining<=0:break
         outgoing=dict(headers)
-        if key_header:outgoing[key_header]=key
-        if provider=='gemini' and first:mark_key_used(provider,key)
+        if key_header:
+            outgoing[key_header]=('Bearer '+key if key_header.lower()=='authorization' else key)
+        if first and provider!='ollama':mark_key_used(provider,key)
         attempted+=1
-        if provider=="gemini":_progress(f"Gemini · đang thử key {index+1}/{len(keys)}")
+        position=configured.index(key)+1 if key in configured else index+1
+        if provider!='ollama':_progress(f"{label} · đang dùng key {position}/{total} · lần thử {attempted}")
         try:return _post_once(provider,url,payload,outgoing,min(network_timeout(20,70),remaining))
         except ProviderError as exc:
-            if provider!='gemini' or exc.status_code!=503:raise
+            if exc.status_code!=429 and not (provider=='gemini' and exc.status_code==503):raise
             failure=exc
-            _progress(f"Gemini HTTP 503 · key {index+1}/{len(keys)} chưa thành công")
-            if index+1<len(keys) and exc.server_retry_after:
+            _progress(f"{label} HTTP {exc.status_code} · key {position}/{total} chưa thành công")
+            if exc.status_code==503 and index+1<len(keys) and exc.server_retry_after:
                 remaining=min(deadline-time.monotonic(),remaining_seconds() or 120)
                 if exc.server_retry_after>=remaining:break
                 _progress(f"Gemini yêu cầu chờ {int(exc.server_retry_after)}s trước khi thử key tiếp theo")
                 _wait_before_retry(exc.server_retry_after)
     if failure:
-        error=ProviderError(str(failure)+f' Đã thử {attempted}/{len(keys)} key trong lượt này.',
-            retry_after=failure.retry_after,status_code=503,
+        delay=pool_retry_after(provider) if failure.status_code==429 and configured else failure.retry_after
+        if failure.status_code==429 and delay>0:
+            _progress(f'{label} · các key đều đang tạm nghỉ · thử lại sau {math.ceil(delay)}s')
+        error=ProviderError(str(failure)+f' Đã thử {attempted}/{total} key trong lượt này.',
+            retry_after=max(1,delay),status_code=failure.status_code,
             server_retry_after=failure.server_retry_after)
-        error.keys_attempted=attempted;error.keys_total=len(keys)
+        error.keys_attempted=attempted;error.keys_total=total
         raise error from None
     check_budget()
-    raise ProviderError('Hết thời gian thử key Gemini; thử lại để tiếp tục.',retry_after=30)
+    if configured and pool_retry_after(provider)>0:
+        delay=pool_retry_after(provider)
+        raise ProviderError(f'{label}: tất cả {total} key đang tạm nghỉ; thử lại sau {math.ceil(delay)}s.',
+                            retry_after=delay,status_code=429)
+    raise ProviderError(f'Hết thời gian thử key {label}; thử lại để tiếp tục.',retry_after=30)
 
 
 def response_text(provider,data):
@@ -167,7 +172,7 @@ def generate(provider,topic,level,count,recent,fmt="từ vựng"):
       +"Không lặp lại đáp án hoặc câu đã dùng sau đây: "+json.dumps(recent[-50:],ensure_ascii=False))
     if provider=="gemini":
         try:key=next_key(provider)
-        except RuntimeError as exc:raise ProviderError(str(exc),retry_after=120 if 'tạm nghỉ' in str(exc) else 0) from None
+        except RuntimeError as exc:raise ProviderError(str(exc),retry_after=getattr(exc,'retry_after',0)) from None
         model=get_model("gemini")
         if not re.fullmatch(r"[\w.-]+",model):raise ProviderError("Invalid Gemini model")
         data=post(provider,"https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",
@@ -187,7 +192,7 @@ def generate(provider,topic,level,count,recent,fmt="từ vựng"):
             key="local"
         else:
             try:key=next_key(provider)
-            except RuntimeError as exc:raise ProviderError(str(exc),retry_after=120 if 'tạm nghỉ' in str(exc) else 0) from None
+            except RuntimeError as exc:raise ProviderError(str(exc),retry_after=getattr(exc,'retry_after',0)) from None
         data=post(provider,url,{"model":get_model(provider) if provider!="ollama" else os.getenv(model_env,default),"temperature":0.85,
               "messages":[{"role":"user","content":prompt}]},{"Authorization":"Bearer "+key})
         content=response_text(provider,data)
