@@ -14,7 +14,7 @@ import threading
 import time
 from .facebook import _protect,_unprotect,PageError
 from .rate_limits import default_cooldown
-from .error_safety import register_secrets, register_private_text
+from .secret_registry import register_secrets, register_private_text
 
 PROVIDERS = ("gemini", "groq", "openrouter", "krdict")
 _LOCK = threading.RLock()

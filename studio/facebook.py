@@ -13,7 +13,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
-from .error_safety import register_private_text
+from .secret_registry import register_private_text
 
 class PageError(RuntimeError):
     pass

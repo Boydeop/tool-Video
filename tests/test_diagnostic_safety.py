@@ -11,7 +11,7 @@ import urllib.request
 from urllib.parse import quote
 from unittest.mock import patch
 
-from studio import error_safety
+from studio import error_safety, secret_registry
 from studio.error_safety import REDACTED, register_secrets, safe_error, sanitize_diagnostics
 from studio.keys import write_keys
 from studio.local_storage import save_private, load_private
@@ -24,9 +24,8 @@ class DiagnosticSafetyTests(unittest.TestCase):
     def setUp(self):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
-        self.stack.enter_context(patch.object(error_safety, '_SECRETS', set()))
-        self.stack.enter_context(patch.object(error_safety, '_PATTERN', None))
-        self.stack.enter_context(patch.dict(os.environ, {name: '' for name in error_safety._ENV_NAMES}))
+        self.stack.enter_context(patch.object(secret_registry, '_REGISTRY', secret_registry.SecretRegistry()))
+        self.stack.enter_context(patch.dict(os.environ, {name: '' for name in secret_registry._ENV_NAMES}))
         folder = self.stack.enter_context(tempfile.TemporaryDirectory())
         self.service = Service(folder)
         self.key = 'opaque-credential/plus+AbCdEf987654321'
@@ -80,6 +79,7 @@ class DiagnosticSafetyTests(unittest.TestCase):
         self.assertEqual(clean['error']['status'], 429)
         self.assertIn('HTTP 429', clean['results'][0]['reason'])
         with patch.dict(os.environ, {'GROQ_API_KEYS': ' "new-opaque-environment-key" '}):
+            secret_registry.refresh_environment_secrets()
             self.assertNotIn('new-opaque-environment-key', safe_error('HTTP 401 new-opaque-environment-key'))
         register_secrets([REDACTED])
         self.assertEqual(safe_error(REDACTED), REDACTED)
@@ -95,6 +95,52 @@ class DiagnosticSafetyTests(unittest.TestCase):
                 clean = safe_error(message)
                 self.assertNotIn('unseen-opaque-value', clean)
                 self.assertIn('429', clean)
+
+    def test_plain_key_label_preserves_vietnamese_prose(self):
+        for message in ('key: từ khóa', 'key: chưa cấu hình', 'key: missing', 'key: lỗi'):
+            self.assertEqual(safe_error(message), message)
+        for message in ('key: opaqueSecret123', 'key=short', '{"key":"short"}',
+                        'api_key: short', 'key: ' + self.key):
+            self.assertIn(REDACTED, safe_error(message))
+
+    def test_mixed_percent_encoding_and_long_clipped_prefix_are_masked(self):
+        secret = 'MyCustomSecret123/with+suffix987'
+        register_secrets([secret])
+        values = ('My%43ustomSecret123%2fwith%2bsuffix987',
+                  ''.join('%%%02x' % ord(char) for char in secret),
+                  'My%2543ustomSecret123%252fwith%252bsuffix987',
+                  secret[:18], secret[:18] + '...', secret[:18] + '…',
+                  'My%43ustomSecret123%2')
+        for value in values:
+            with self.subTest(value=value):
+                clean = safe_error('HTTP 429 ' + value)
+                self.assertIn(REDACTED, clean)
+                self.assertNotIn('CustomSecret', clean)
+                self.assertEqual(safe_error(clean), clean)
+        self.assertEqual(safe_error('unrelated%43ontent retry 120s'), 'unrelated%43ontent retry 120s')
+        self.assertEqual(safe_error('HTTP 429 MyCustom'), 'HTTP 429 MyCustom')
+
+    def test_environment_is_cached_and_registration_invalidates_pattern(self):
+        with patch.object(secret_registry.os, 'getenv', wraps=os.getenv) as getenv:
+            for _ in range(20):
+                safe_error('HTTP 429 retry 120s')
+            self.assertEqual(getenv.call_count, 0)
+            secret_registry.refresh_environment_secrets()
+            self.assertEqual(getenv.call_count, len(secret_registry._ENV_NAMES))
+        register_secrets(['new-runtime-secret-123456'])
+        self.assertEqual(safe_error('new-runtime-secret-123456'), REDACTED)
+
+    def test_payload_shares_unchanged_branches_and_filters_repeated_text_once(self):
+        questions = [{'clue': 'key: từ khóa', 'caption': self.key, 'choices': ['a', 'b']} for _ in range(500)]
+        data = {'questions': questions, 'results': [{'error': self.key}, {'error': self.key}]}
+        with patch.object(error_safety, 'safe_error', wraps=safe_error) as sanitize:
+            clean = sanitize_diagnostics(data)
+            self.assertEqual(sanitize.call_count, 1)
+        self.assertIs(clean['questions'], questions)
+        self.assertEqual(data['results'][0]['error'], self.key)
+        self.assertEqual(clean['results'][1]['error'], REDACTED)
+        plain = {'questions': questions, 'error': 'HTTP 429 retry 120s'}
+        self.assertIs(sanitize_diagnostics(plain), plain)
 
     def test_worker_masks_live_progress_task_errors_and_saved_run_results(self):
         run_id = create(self.service, 1, attempts=1)

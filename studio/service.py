@@ -23,6 +23,7 @@ from .renderer import render,draw_frame
 from .naming import video_name
 from .cache_manager import CacheManager
 from .error_safety import safe_error
+from .secret_registry import refresh_environment_secrets
 from .qa_audit import qa_subject, record_saved, content_digest, current_subject
 
 
@@ -47,6 +48,7 @@ def media_operation(method):
 
 class Service:
     def __init__(self,root="data"):
+        refresh_environment_secrets()
         self.root=Path(root).resolve()
         self.root.mkdir(parents=True,exist_ok=True)
         self._media_lock=threading.RLock()

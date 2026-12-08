@@ -248,6 +248,9 @@ jobs:
           make_latest: true
           generate_release_notes: false
           body: |
+            Giữ nguyên thông báo tiếng Việt như key: từ khóa; tiếp tục che trường credential có cấu trúc và key đã đăng ký.
+            Che thêm khóa percent-encoding trộn (tối đa hai lớp) và tiền tố khóa đã biết từ 12 ký tự khi bị cắt ở cuối lỗi/dấu ba chấm.
+            Tách secret_registry, đọc biến môi trường khi khởi tạo thay vì mỗi lỗi; key/token nhập trong phiên được đăng ký ngay. Giảm sao chép JSON và lọc chuỗi lỗi lặp.
             API dọn cache yêu cầu older_than_days là số nguyên 0..3650 và confirmed=true; thiếu trường không còn mặc định xóa tất cả.
             Thêm lớp lọc key/token trong các trường lỗi trước khi cắt ngắn, lưu lịch sử và trả JSON. Che credential đã đọc, Bearer/Basic và tham số URL; giữ mã lỗi và thời gian chờ.
             Tách thông báo DB/hàng đợi thành hai lớp và định dạng lại batch_runner.py. Kiểm thử lỗi giả lập có credential, dữ liệu cũ và request thiếu tuổi cache.

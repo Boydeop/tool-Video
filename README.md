@@ -782,3 +782,16 @@ thông báo HTTP cố định thay cho body lỗi nhà cung cấp; bộ lọc b�
 exception tổng quát. Bộ lọc chỉ áp dụng cho trường chẩn đoán, giữ nội dung bài,
 caption và URL sản phẩm. Dữ liệu lỗi cũ được lọc khi đọc/trả JSON; chức năng này
 không xóa dữ liệu đã ghi trong các bản SQLite hoặc log cũ.
+
+Bộ đăng ký credential nằm riêng trong `studio/secret_registry.py`. Biến môi trường
+được đọc khi khởi tạo dịch vụ (hoặc lần đầu dùng bộ lọc), không đọc lại ở mỗi
+thông báo. Key/token nhập hoặc đọc qua các client vẫn đăng ký ngay trong phiên;
+nếu code thay biến môi trường khi app đang chạy, gọi `refresh_environment_secrets()`
+hoặc khởi động lại. Giá trị cũ vẫn được nhớ để che thông báo đến muộn.
+
+Nhãn văn bản `key: từ khóa` được giữ nguyên; trường JSON key, key=value và các
+nhãn credential cụ thể vẫn được che. Nhận diện thêm percent-encoding trộn
+(tối đa hai lớp) và tiền tố credential đã đăng ký dài ít nhất 12 ký tự khi bị
+cắt ở cuối thông báo hoặc có dấu ba chấm. Không cam kết nhận diện mọi mảnh
+khóa hay mọi cách mã hóa. Bộ lọc dùng lại nhánh JSON không đổi và chỉ lọc mỗi
+chuỗi chẩn đoán giống nhau một lần trong một response.
