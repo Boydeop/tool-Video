@@ -201,6 +201,10 @@ jobs:
             $compressedBody = @{gzip_base64=[Convert]::ToBase64String($compressedBytes)} | ConvertTo-Json -Compress
             $compressedMerge = Invoke-RestMethod -Uri 'http://127.0.0.1:8765/api/memory/import' -Method Post -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($compressedBody)) -TimeoutSec 5 -NoProxy
             if ($compressedMerge.added -ne 0) { throw 'Compressed memory merge should preserve existing history' }
+            $legacyFile = Join-Path $env:RUNNER_TEMP 'studio.legacy-compatible.sqlite3'
+            Invoke-WebRequest -Uri 'http://127.0.0.1:8765/api/database/legacy-export' -OutFile $legacyFile -TimeoutSec 15 -NoProxy
+            python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); assert dict(c.execute('SELECT name,type FROM sqlite_master')).get('jobs')=='table'; assert c.execute('PRAGMA quick_check').fetchone()[0]=='ok'; c.close()" $legacyFile
+            if ($LASTEXITCODE -ne 0) { throw 'Legacy database export is not a compatible SQLite file' }
             $pages = Invoke-RestMethod -Uri "http://127.0.0.1:8765/api/facebook/oauth/pages" -TimeoutSec 5 -NoProxy
             if ($null -eq $pages.pages) { throw 'Facebook OAuth module missing from packaged EXE' }
             if ($uiSource -notmatch 'fbOAuth' -or $uiSource -notmatch 'crossPublishNow') {
@@ -236,6 +240,12 @@ jobs:
           make_latest: true
           generate_release_notes: false
           body: |
+            Không hạ cấp tại chỗ: EXE trước khi gộp hàng đợi không mở được DB mới vì jobs/outbound_posts là view.
+            Thêm nút Tải DB tương thích bản cũ và CLI export-legacy-db: xuất riêng dữ liệu hiện tại bằng SQLite backup, chuyển view thành bảng trong bản xuất. DB đang dùng không bị sửa.
+            Bản xuất giữ câu hỏi, QA, bộ nhớ và lịch ở thời điểm tải, kể cả dữ liệu trong WAL. Đã kiểm tra mở bằng Store tại ac796d7. Các tính năng/quy tắc QA vẫn phụ thuộc EXE được chọn.
+            Lịch scheduled/publishing/submitted và thumbnail chưa xong trong bản xuất chuyển sang needs_review; kiểm tra bài trên nền tảng trước khi đặt lịch lại.
+            Gộp cooldown provider/key vào một cấu trúc. Cho đặt RATE_LIMIT_COOLDOWN_SECONDS và biến tương ứng từng provider; Retry-After/RetryInfo hợp lệ luôn được ưu tiên.
+            Bộ test thiếu Google SDK chỉ bỏ qua phần cần dữ liệu discovery; kiểm tra tài khoản/phạm vi OAuth vẫn chạy. Giữ kiểm thử Windows và smoke EXE.
             Thêm bản nhớ tự động question-memory.jsonl.gz, nén lịch sử chữ và đáp án, không chứa video/âm thanh/API key.
             Tự gộp khi mở app, lưu trước mỗi lần dựng và trước khi dọn cache. Hỗ trợ tải xuống và nhập lại JSONL/gzip.
             Xóa MP4, thumbnail hoặc cache sau khi đăng xong không làm mất lịch sử chống lặp. Giữ thư mục data và file nhớ; chép bản nhớ ra nơi khác để dự phòng.
@@ -252,8 +262,8 @@ jobs:
             Tự sao lưu SQLite bằng Connection.backup() trước khi đổi jobs/outbound_posts thành view.
             File studio.pre-publication-queue.sqlite3 nằm cạnh studio.sqlite3, gồm dữ liệu đã commit trong WAL.
             Nếu thử migration lại, giữ backup cũ và tạo snapshot mới với hậu tố thời gian. Nếu backup mới lỗi thì dừng trước khi sửa schema.
-            Muốn quay lại EXE cũ: đóng mọi bản Studio, chuyển studio.sqlite3 cùng studio.sqlite3-wal/-shm hiện tại sang thư mục lưu riêng, rồi chép backup trước migration mới nhất thành studio.sqlite3.
-            Không ghép WAL/SHM của database mới vào bản khôi phục. Snapshot chỉ chứa dữ liệu tại thời điểm backup; đối soát các bài đã đăng sau đó trước khi chạy lịch trong EXE cũ.
+            Muốn quay lại EXE cũ: tải bản tương thích, đóng mọi Studio/worker, sao lưu toàn bộ thư mục dữ liệu. Trong đúng thư mục dữ liệu app đang dùng, chuyển studio.sqlite3 cùng -wal/-shm nếu có sang nơi lưu riêng, rồi chép bản xuất vào làm studio.sqlite3. Giữ cấu hình/key.
+            Không ghép WAL/SHM của DB khác vào bản khôi phục. Có thể chọn snapshot trước migration thay vì bản xuất hiện tại, nhưng snapshot chỉ chứa dữ liệu tại thời điểm backup và có thể còn lịch cũ cần dừng/đối soát trước khi chạy scheduler.
             Database đã chuyển schema ở build trước không tự có lại được snapshot trước migration; cần dùng bản sao lưu trước đó.
             Gỡ chỉ mục ký tự gây chậm. Giữ bộ nhớ chống trùng, bộ lọc độ dài và kiểm tra tương đồng hiện có.
             Dọn được file TTS tạm dạng hash.uuid.working.mp3. Khoá phiên trước khi mở/migrate database.

@@ -109,8 +109,8 @@ class GeminiKeyTests(unittest.TestCase):
         self.env=patch.dict(os.environ,{'THSE_KEYS_FILE':str(Path(self.tmp.name)/'keys.json'),
             'GEMINI_API_KEY':'','GEMINI_API_KEYS':''});self.env.start();self.addCleanup(self.env.stop)
         from studio import keys
-        keys._BLOCKED_UNTIL.clear();keys._CURSOR.clear()
-        self.key_cooldowns=patch.dict(keys._KEY_BLOCKED_UNTIL,{},clear=True)
+        keys._COOLDOWNS.clear();keys._CURSOR.clear()
+        self.key_cooldowns=patch.dict(keys._COOLDOWNS,{},clear=True)
         self.key_cooldowns.start();self.addCleanup(self.key_cooldowns.stop)
         write_keys('gemini',['key-one','key-two','key-three'])
 
@@ -180,7 +180,7 @@ class GeminiKeyTests(unittest.TestCase):
             for status in (503,429):
                 with self.subTest(workflow=name,status=status):
                     from studio import keys
-                    keys._KEY_BLOCKED_UNTIL.clear()
+                    keys._COOLDOWNS.clear()
                     write_keys('gemini',['key-one','key-two','key-three'])
                     response=io.BytesIO(json.dumps({'candidates':[{'content':{'parts':[{'text':json.dumps(payload)}]}}]}).encode())
                     with patch('studio.ai.urllib.request.urlopen',side_effect=[self.error(status),response]) as network:

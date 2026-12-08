@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timezone, timedelta
 import io
+from importlib.util import find_spec
 import json
 import os
 from pathlib import Path
@@ -326,6 +327,7 @@ class PublishingAuditTests(unittest.TestCase):
                 with self.assertRaises(PublishingError):publish_reel(video,'test')
             self.assertEqual(transport.call_count,2)
 
+    @unittest.skipUnless(find_spec('googleapiclient'), 'Google API discovery data not installed')
     def test_youtube_requests_processing_read_permission(self):
         from importlib.resources import files
         spec=json.loads(files('googleapiclient.discovery_cache').joinpath('documents/youtube.v3.json').read_text())

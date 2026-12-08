@@ -13,12 +13,12 @@ import re
 import threading
 import time
 from .facebook import _protect,_unprotect,PageError
+from .rate_limits import default_cooldown
 
 PROVIDERS = ("gemini", "groq", "openrouter", "krdict")
 _LOCK = threading.RLock()
 _CURSOR = {}
-_BLOCKED_UNTIL = {}
-_KEY_BLOCKED_UNTIL = {}
+_COOLDOWNS = {}
 MAX_PER_PROVIDER = 30
 MAX_TXT_BYTES = 64 * 1024
 
@@ -222,8 +222,9 @@ class KeyPoolUnavailable(RuntimeError):
 
 def key_retry_after(provider, key):
     with _LOCK:
-        return max(0, _BLOCKED_UNTIL.get(provider, 0) - time.monotonic(),
-                   _KEY_BLOCKED_UNTIL.get((provider, key), 0) - time.monotonic())
+        now = time.monotonic()
+        return max(0, _COOLDOWNS.get((provider, None), 0) - now,
+                   _COOLDOWNS.get((provider, key), 0) - now)
 
 
 def pool_retry_after(provider):
@@ -261,14 +262,15 @@ def mark_key_used(provider,key):
         if key in keys:_CURSOR[provider]=(keys.index(key)+1)%len(keys)
 
 
-def rate_limited(provider, seconds=120, *, key=None):
+def rate_limited(provider, seconds=None, *, key=None):
     with _LOCK:
-        blocked = _BLOCKED_UNTIL if key is None else _KEY_BLOCKED_UNTIL
-        identity = provider if key is None else (provider, key)
+        if seconds is None:
+            seconds = default_cooldown(provider)
+        identity = (provider, key)
         now = time.monotonic()
-        for expired in [item for item, until in blocked.items() if until <= now]:
-            del blocked[expired]
-        blocked[identity] = max(blocked.get(identity, 0), now + seconds)
+        for expired in [item for item, until in _COOLDOWNS.items() if until <= now]:
+            del _COOLDOWNS[expired]
+        _COOLDOWNS[identity] = max(_COOLDOWNS.get(identity, 0), now + seconds)
 
 
 def readiness():

@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from studio.keys import get_keys, next_key, write_keys, rate_limited, _BLOCKED_UNTIL
+from studio.keys import get_keys, next_key, write_keys, rate_limited, _COOLDOWNS
 
 class KeyPoolTests(unittest.TestCase):
     def test_deduplicate_and_round_robin(self):
@@ -26,6 +26,6 @@ class KeyPoolTests(unittest.TestCase):
                 try:
                     with self.assertRaises(RuntimeError):next_key("groq")
                 finally:
-                    _BLOCKED_UNTIL.pop("groq",None)
+                    _COOLDOWNS.pop(("groq",None),None)
 
 if __name__=="__main__":unittest.main()

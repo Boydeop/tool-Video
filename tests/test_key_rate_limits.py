@@ -22,8 +22,7 @@ class RateLimitRotationTests(unittest.TestCase):
             env[provider.upper() + '_API_KEY'] = ''
             env[provider.upper() + '_API_KEYS'] = ''
         for context in (patch.dict(os.environ, env),
-                        patch.dict(keys._BLOCKED_UNTIL, {}, clear=True),
-                        patch.dict(keys._KEY_BLOCKED_UNTIL, {}, clear=True),
+                        patch.dict(keys._COOLDOWNS, {}, clear=True),
                         patch.dict(keys._CURSOR, {}, clear=True)):
             context.start()
             self.addCleanup(context.stop)

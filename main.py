@@ -10,6 +10,7 @@ def main():
     sub=parser.add_subparsers(dest="command",required=True)
     sub.add_parser("serve"); sub.add_parser("worker"); sub.add_parser("jobs")
     sub.add_parser("questions")
+    sub.add_parser('export-legacy-db',help='Xuất DB tương thích bản cũ, giữ nguyên DB hiện tại và tạm dừng lịch trong bản xuất').add_argument('file')
     m=sub.add_parser('memory',help='Bộ nhớ chống trùng bền vững')
     memory=m.add_subparsers(dest='memory_action',required=True)
     memory.add_parser('status')
@@ -28,6 +29,12 @@ def main():
     s.add_argument("--video",required=True);s.add_argument("--caption",required=True)
     s.add_argument("--at",required=True)
     args=parser.parse_args()
+    if args.command=='export-legacy-db':
+        from pathlib import Path
+        from studio.publication_schema import export_legacy_database
+        result=export_legacy_database(Path(args.data)/'studio.sqlite3',args.file)
+        print(json.dumps(result,ensure_ascii=False,indent=2))
+        return
     if args.command=="serve":
         from studio.webapp import serve_data
         serve_data(args.data);return

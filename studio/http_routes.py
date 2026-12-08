@@ -153,6 +153,22 @@ def create_handler(service,export_queue,facebook_oauth,youtube,instagram):
                                       "busy":export_queue.is_running()})
                 elif url.path == "/api/memory/status":
                     self.respond(200, service.store.memory_stats())
+                elif url.path == '/api/database/legacy-export':
+                    self.require_idle()
+                    import tempfile
+                    from .publication_schema import export_legacy_database
+                    with tempfile.TemporaryDirectory() as folder:
+                        path=Path(folder)/'studio.legacy-compatible.sqlite3'
+                        export_legacy_database(service.store.path,path)
+                        self.send_response(200)
+                        self.send_header('Content-Type','application/vnd.sqlite3')
+                        self.send_header('Content-Length',str(path.stat().st_size))
+                        self.send_header('Content-Disposition','attachment; filename="studio.legacy-compatible.sqlite3"')
+                        self.send_header('Cache-Control','no-store')
+                        self.end_headers()
+                        with path.open('rb') as stream:
+                            import shutil
+                            shutil.copyfileobj(stream,self.wfile)
                 elif url.path == "/api/memory/export":
                     import tempfile
                     compressed=parse_qs(url.query).get('compressed',['0'])[0]=='1'
@@ -227,6 +243,7 @@ def create_handler(service,export_queue,facebook_oauth,youtube,instagram):
                 elif url.path == "/api/status":
                     self.respond(200, {
                         "version": APP_VERSION,
+                        "data_directory":str(service.root),
                         "topics_count": len(TOPICS),
                         "upcoming_events": service.upcoming_events(),
                         "batches": service.store.list_batches(limit=120),

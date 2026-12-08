@@ -81,8 +81,6 @@ class YouTubeAccount:
         return self.status()
 
     def credentials(self,target_key=""):
-        from google.oauth2.credentials import Credentials
-        from google.auth.transport.requests import Request
         token=self._load_private(self.token_path)
         if not token:raise ValueError("Chưa kết nối YouTube.")
         if target_key:
@@ -93,6 +91,8 @@ class YouTubeAccount:
         if isinstance(granted,str):granted=granted.split()
         if not set(SCOPES).issubset(granted):
             raise ValueError("Kết nối lại YouTube để cấp youtube.upload và youtube.readonly cho kiểm tra xử lý video/thumbnail.")
+        from google.oauth2.credentials import Credentials
+        from google.auth.transport.requests import Request
         creds=Credentials.from_authorized_user_info(token,scopes=SCOPES)
         if not creds.valid:
             if not creds.refresh_token:raise ValueError("YouTube OAuth đã hết hạn. Kết nối lại.")

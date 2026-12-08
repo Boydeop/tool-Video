@@ -119,7 +119,7 @@ def _read_json(provider, req):
         return data
     except urllib.error.HTTPError as exc:
         if exc.code == 429:
-            delay = rate_limit_delay(exc)
+            delay = rate_limit_delay(exc, provider)
             key = req.get_header('X-goog-api-key') if provider == 'gemini' else req.get_header('Authorization', '').removeprefix('Bearer ')
             rate_limited(provider, delay, key=key or None)
             raise ModelError("HTTP 429: key đang tạm nghỉ sau giới hạn yêu cầu.",

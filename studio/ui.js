@@ -1242,6 +1242,7 @@ async function loadStatus(){
  const data=await api("/api/status");
  state.batches=data.batches||[];
  const memory=data.question_memory||{};
+ $("legacyDataDirectory").textContent="Thư mục dữ liệu app đang dùng: "+(data.data_directory||"xem đường dẫn file nhớ bên trên");
  $("memorySummary").textContent=Number(memory.questions_seen||0)+" câu đã nhớ · "+Number(memory.prompts||0)+" cách hỏi · "+Number(memory.answers||0)+" đáp án";
  const backup=memory.automatic_backup||{};
  $("memoryBackup").textContent=backup.exists?"Bản nhớ tự động: "+backup.path+" · "+

@@ -449,6 +449,12 @@ YOUR_KRDICT_API_KEY</div></details>
     <div class="actions"><button class="btn outline" id="cacheRefresh">↻ Làm mới dung lượng</button>
       <button class="btn" id="cacheClear">🗑 Xóa cache đã chọn</button></div>
     <p class="note" id="cacheResult">Tự động khóa chức năng xóa trong lúc có lượt render.</p>
+    <div class="divider"></div>
+    <h3>Quay về EXE cũ</h3>
+    <p class="note">EXE cũ không mở trực tiếp được DB đã nâng cấp. Nút dưới tạo <b>bản riêng</b> từ dữ liệu hiện tại với bảng lịch tương thích; không đổi DB đang dùng. Lịch đăng và thumbnail chưa xong trong bản xuất chuyển sang <b>cần kiểm tra</b> để tránh tự đăng lại.</p>
+    <a class="btn outline" href="/api/database/legacy-export" download="studio.legacy-compatible.sqlite3">Tải DB tương thích bản cũ · lịch tạm dừng</a>
+    <p class="note" id="legacyDataDirectory">Đang đọc đường dẫn thư mục dữ liệu…</p>
+    <p class="note">Sau khi tải, đóng mọi Studio/worker và sao lưu cả thư mục dữ liệu hiện tại. Trong <b>đúng thư mục dữ liệu app đang dùng</b>, chuyển studio.sqlite3 cùng -wal/-shm sang nơi sao lưu, rồi chép bản xuất vào và đổi tên thành <b>studio.sqlite3</b>. Không ghép WAL/SHM từ DB khác. Giữ cấu hình/key. Chỉ chạy EXE cũ sau đó và kiểm tra các bài đã đăng trước khi đặt lịch lại. Bản xuất là ảnh chụp lúc tải; snapshot <b>pre-publication-queue</b> chỉ chứa dữ liệu trước nâng cấp.</p>
   </div>
   <div class="card">
     <div class="sectiontitle"><h2>Lịch sử sản xuất và recovery</h2></div>

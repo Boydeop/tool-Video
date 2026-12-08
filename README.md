@@ -708,3 +708,59 @@ video, thiết lập, API key hay lịch đăng. Giữ SQLite nếu muốn giữ
 GET /api/memory/export?compressed=1 tải gzip; endpoint cũ vẫn trả JSONL.
 POST /api/memory/import nhận text (JSONL) hoặc gzip_base64. Dashboard nhận file tối đa 8 MB
 và tối đa 64 MB sau giải nén; CLI vẫn hỗ trợ file lớn. Nhập lỗi không gộp dở dang.
+
+## Hạ cấp về bản dùng bảng lịch cũ
+
+Không hỗ trợ mở trực tiếp DB đã migrate bằng EXE trước khi gộp hàng đợi.
+`jobs` và `outbound_posts` là view trong DB mới; EXE cũ tạo index trên chúng sẽ
+báo `views may not be indexed`. Bản snapshot `studio.pre-publication-queue*.sqlite3`
+đã được kiểm tra khôi phục bằng code tại ac796d7, nhưng chỉ có dữ liệu tại thời điểm
+sao lưu. Cài lại EXE không tự chuyển ngược database.
+
+Trong Thiết lập & dọn dẹp, dùng **Tải DB tương thích bản cũ · lịch tạm dừng**.
+Bản riêng này lấy dữ liệu hiện tại qua SQLite backup, gồm dữ liệu trong WAL,
+chuyển hai view về bảng và giữ câu hỏi, QA, bộ nhớ, ID lịch cùng tài khoản gắn với lịch.
+Database đang dùng không đổi. Đã chạy mở bản xuất bằng Store tại ac796d7;
+quy tắc QA và tính năng khi dùng lại sẽ theo EXE cũ.
+
+Lịch scheduled/publishing/submitted, thumbnail chưa xong trong bản xuất chuyển
+sang needs_review. Đối soát bài đã đăng trước khi chủ động đặt lịch lại.
+
+1. Tải bản tương thích, rồi đóng tất cả Studio và worker.
+2. Sao lưu toàn bộ thư mục dữ liệu hiện tại. EXE dùng cùng thư mục dữ liệu dù
+   bạn đặt EXE ở thư mục khác; xem đường dẫn hiển thị trong app.
+3. Trong đúng thư mục dữ liệu đó, chuyển studio.sqlite3 và các file -wal/-shm
+   nếu có sang nơi lưu riêng. Chép bản tương thích vào, đổi tên thành studio.sqlite3.
+   Giữ cấu hình/key. Không ghép WAL/SHM từ DB khác vào bản này.
+4. Mở EXE cũ, kiểm tra nội dung và các bài trên nền tảng trước khi bật lại lịch.
+
+Bản xuất là ảnh chụp ở thời điểm tải. Dữ liệu phát sinh sau đó chỉ nằm trong
+DB mới được lưu riêng. File nhớ JSONL.gz chỉ bảo vệ chống lặp, không thay thế
+backup SQLite cho lịch đăng/QA. Nếu chọn snapshot trước migration thay vì bản
+xuất mới, có thể thiếu dữ liệu mới và còn lịch cũ sẽ tự chạy nếu không tạm dừng.
+
+CLI cũng có thể tạo bản riêng khi không dùng giao diện:
+
+```bash
+python main.py --data data export-legacy-db studio.legacy-compatible.sqlite3
+```
+
+## Cấu hình thời gian chờ mặc định khi gặp 429
+
+Đặt biến môi trường RATE_LIMIT_COOLDOWN_SECONDS (mặc định 120 giây, nhận 1..86400).
+Có thể ghi đè theo provider bằng GEMINI_RATE_LIMIT_COOLDOWN_SECONDS,
+GROQ_RATE_LIMIT_COOLDOWN_SECONDS, OPENROUTER_RATE_LIMIT_COOLDOWN_SECONDS.
+Để trống biến riêng thì dùng giá trị chung. Retry-After và Gemini RetryInfo hợp lệ
+luôn được ưu tiên, kể cả khi ngắn hoặc dài hơn giá trị cấu hình.
+
+Đóng app trước khi mở lại với biến môi trường mới. Ví dụ PowerShell:
+
+```powershell
+$env:RATE_LIMIT_COOLDOWN_SECONDS = "60"
+$env:GEMINI_RATE_LIMIT_COOLDOWN_SECONDS = "90"
+.\TiengHanSoEasyStudio.exe
+```
+
+Các giá trị là biến môi trường của tiến trình; app không tự đọc file .env.
+Pool vẫn dùng round-robin giữa các key sẵn sàng và giữ nguyên cooldown đã nhận.
+Các key cùng dự án có thể chia sẻ quota, không bảo đảm thêm key sẽ tăng hạn mức.

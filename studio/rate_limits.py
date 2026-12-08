@@ -1,9 +1,24 @@
 """Read provider retry timing without exposing error bodies or credentials."""
 import json
 import math
+import os
 import re
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+
+
+def default_cooldown(provider=None):
+    """Fallback only; explicit server retry timing always takes precedence."""
+    names = ([provider.upper() + '_RATE_LIMIT_COOLDOWN_SECONDS'] if provider else [])
+    names.append('RATE_LIMIT_COOLDOWN_SECONDS')
+    for name in names:
+        try:
+            value = float(os.getenv(name, ''))
+        except ValueError:
+            continue
+        if math.isfinite(value) and 1 <= value <= 86400:
+            return value
+    return 120.0
 
 
 def retry_delay(headers, default=120):
@@ -17,15 +32,17 @@ def retry_delay(headers, default=120):
                 point = point.replace(tzinfo=timezone.utc)
             seconds = (point - datetime.now(timezone.utc)).total_seconds()
         except (ValueError, TypeError, OverflowError):
-            return float(default)
-    return seconds if math.isfinite(seconds) and seconds >= 0 else float(default)
+            return default
+    return seconds if math.isfinite(seconds) and seconds >= 0 else default
 
 
-def rate_limit_delay(error):
+def rate_limit_delay(error, provider=None):
     """Gemini often sends google.rpc.RetryInfo instead of Retry-After."""
     delays = []
     if error.headers and error.headers.get("Retry-After"):
-        delays.append(retry_delay(error.headers))
+        delay = retry_delay(error.headers, default=None)
+        if delay is not None:
+            delays.append(delay)
     try:
         raw = error.read(65537)
         if raw and len(raw) <= 65536:
@@ -40,4 +57,4 @@ def rate_limit_delay(error):
         pass
     finally:
         error.close()
-    return max(1, max(delays, default=120))
+    return max(1, max(delays, default=default_cooldown(provider)))

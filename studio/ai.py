@@ -66,7 +66,7 @@ def _post_once(provider,url,payload,headers,timeout):
         return json.loads(raw)
     except urllib.error.HTTPError as exc:
         if exc.code==429:
-            delay=rate_limit_delay(exc)
+            delay=rate_limit_delay(exc,provider)
             key=next((value if name.lower()=='x-goog-api-key' else value.removeprefix('Bearer ')
                       for name,value in headers.items()
                       if name.lower() in ('x-goog-api-key','authorization')),None)
