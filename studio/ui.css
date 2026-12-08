@@ -71,3 +71,10 @@ select:focus,input:focus,textarea:focus{border-color:var(--blue);box-shadow:0 0 
 #crossPlatform input{width:auto;accent-color:#215ac4}
 #crossPrivacyField,#crossUrlField{display:grid;gap:8px}
 #crossUrlField input{width:100%;box-sizing:border-box}
+/* Persistent dictionary evidence, newest first. */
+.qa-log{max-height:440px;overflow:auto;margin-top:14px;border:1px solid #d9e5f3;border-radius:12px;background:#f8fbff;padding:12px}
+.qa-log-entry{padding:10px 4px;border-bottom:1px solid #d9e5f3;font-size:13px;overflow-wrap:anywhere}
+.qa-log-entry:last-child{border-bottom:0}
+.qa-log-entry summary{cursor:pointer;line-height:1.7}
+.qa-log-pass{color:#08745b}.qa-log-fail{color:#b13c21}
+.qa-log-evidence{margin:8px 0;padding:10px;background:white;border-radius:8px;line-height:1.7}

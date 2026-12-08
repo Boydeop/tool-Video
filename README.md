@@ -673,3 +673,15 @@ mã trong danh sách để tạo câu thay thế cùng chủ đề. Sửa lỗi 
 review fields` bằng schema, mã lựa chọn A–D và thử lại lỗi định dạng có giới hạn.
 Hiển thị riêng số câu đủ bốn mục từ và số câu đạt QA; giữ kiểm tra nghiêm ngặt,
 lịch sử và bộ nhớ chống trùng. Xem [nguyên nhân và kiểm chứng](QA_V161.md).
+
+## Nhật ký kiểm chứng cuối cùng KRDict
+
+Mục Sản xuất có nhật ký trực tiếp “KRDict kiểm chứng cuối cùng: ĐẠT / CHƯA ĐẠT”.
+Kết quả được ghi sau khi lưu QA của câu và kiểm tra lại điều kiện trước khi dựng MP4.
+Mở một dòng để xem mã mục từ, nghĩa Việt, nguồn API/cache, thời gian và mã nội dung;
+có thể tải bằng chứng JSON. Nhật ký lưu trong SQLite, giữ lại sau khi đóng app.
+Lọc theo lượt sản xuất, bấm Xem cũ hơn để phân trang lịch sử hoặc Về trực tiếp để theo dõi.
+QA thiếu, cũ hoặc chưa đạt vẫn chặn xuất video. AI không có quyền quyết định kết quả cuối.
+
+API đọc nhật ký: GET /api/qa-log?final_only=1&limit=100. Dùng after cho các bản ghi mới,
+before cho trang cũ hơn, run_id để lọc lượt. Mỗi trang tối đa 200 bản ghi; không chứa API key.

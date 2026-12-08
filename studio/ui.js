@@ -1261,7 +1261,7 @@ async function loadStatus(){
  }
  $("setupTip").style.display=Number($("statKeys").textContent)?"none":"block";
 
- renderBatches();renderQuestions();renderVideos();updateModelPanel();
+ renderBatches();renderQuestions();renderVideos();updateModelPanel();updateQaLogRuns();
  updateProductionPanel();updateFacebookPanel();updateAutopilotHistory();updatePlatforms();updateMaintenance(data.cache);renderUpcomingEvents();
  await Promise.all([loadQuestionPage(),loadPublications()]);
 }
@@ -1272,7 +1272,108 @@ $("memoryImport").addEventListener("click",()=>run(async()=>{
  notice("Đã gộp "+result.added+" mục; lịch sử cũ được giữ nguyên.","success");
  await loadStatus();
 }));
+let qaLogAfter=null,qaLogBefore=null,qaLogBusy=false,qaLogVersion=0,qaLogTimer=null,qaLogHistory=false;
+function updateQaLogRuns(){
+ const select=$("qaLogRun"),keep=select.value;
+ const all=make("option","Tất cả lượt và kiểm chứng thủ công");all.value="";select.replaceChildren(all);
+ for(const run of state.productionRuns){
+  const option=make("option",new Date(run.created_at).toLocaleString("vi-VN")+" · "+run.id.slice(0,8));
+  option.value=run.id;select.append(option);
+ }
+ if(Array.from(select.options).some(option=>option.value===keep))select.value=keep;
+}
+function qaEvidenceNode(word,evidence,displayed){
+ const box=make("div",undefined,"qa-log-evidence");
+ box.append(make("strong",word),make("div","Nghĩa KRDict: "+(evidence.translations||[]).join("; ")));
+ if(displayed)box.append(make("div","Nghĩa đang dùng: "+displayed));
+ box.append(make("div","Điểm khớp nghĩa hiển thị: "+(evidence.match_to_displayed_meaning??"—")+
+   " · Điểm khớp câu hỏi: "+(evidence.match_to_clue??"—")));
+ for(const code of evidence.headword_codes||[]){
+  if(!/^\d+$/.test(String(code)))continue;
+  const link=make("a","Mục từ #"+code+" ↗ ");
+  link.href="https://krdict.korean.go.kr/kor/dicSearch/SearchView?ParaWordNo="+encodeURIComponent(code);
+  link.target="_blank";link.rel="noopener noreferrer";box.append(link);
+ }
+ const access=evidence.access||({true:"cache",false:"api"}[String(evidence.cache_hit)])||"unknown";
+ box.append(make("div","Nguồn: "+({api:"API KRDict trực tiếp",cache:"Cache KRDict",skipped:"Không tra tiếp do dịch vụ chưa sẵn sàng",error:"Lỗi truy cập KRDict",unknown:"Không có thông tin API/cache"}[access]||access)));
+ if(evidence.fetched_at)box.append(make("div","Dữ liệu được lấy/cập nhật: "+new Date(evidence.fetched_at).toLocaleString("vi-VN")));
+ if(evidence.reason)box.append(make("div","Chi tiết: "+evidence.reason));
+ return box;
+}
+function qaLogNode(event){
+ const labels={verification_started:"Bắt đầu kiểm chứng KRDict",choice_started:"Đang tra mục từ",
+  choice_result:event.passed?"Đáp án ĐẠT quy tắc KRDict":"Đáp án CHƯA ĐẠT",
+  verification_result:event.passed?"Ứng viên ĐẠT · chờ lưu":"Ứng viên CHƯA ĐẠT",
+  qa_saved:event.passed?"KRDict kiểm chứng cuối cùng: ĐẠT · câu đã lưu":"KRDict kiểm chứng cuối cùng: CHƯA ĐẠT",
+  render_gate_passed:"KRDict kiểm chứng cuối cùng: ĐẠT · cho phép dựng",render_blocked:"KRDict kiểm chứng cuối cùng: CHƯA ĐẠT · chặn dựng",
+  render_completed:"Đã dựng MP4 từ các câu đạt KRDict",render_failed:"Dựng MP4 thất bại",
+  verification_interrupted:"Kiểm chứng bị gián đoạn · chưa có kết luận"};
+ const node=make("details",undefined,"qa-log-entry");node.dataset.eventId=String(event.id);
+ const summary=make("summary",new Date(event.created_at).toLocaleTimeString("vi-VN")+" · "+
+  (labels[event.kind]||event.kind)+" · "+(event.word||event.video||event.clue||""),
+  event.passed===true?"qa-log-pass":event.passed===false?"qa-log-fail":"");
+ node.append(summary);
+ node.append(make("div",[event.topic,event.level,event.question_id?"Câu #"+event.question_id:"",
+   event.run_id?"Lượt #"+event.run_id:""].filter(Boolean).join(" · "),"note"));
+ if(event.content_digest)node.append(make("div","Mã nội dung: "+event.content_digest,"note"));
+ if(event.attempt_id)node.append(make("div","Lần kiểm chứng: "+event.attempt_id,"note"));
+ if(event.word&&event.kind==="choice_result")node.append(qaEvidenceNode(event.word,event,event.displayed_meaning));
+ if(event.confirmed!==undefined)node.append(make("div",event.confirmed+"/4 nguyên mục từ có mã và nghĩa Việt"));
+ if(event.issues?.length)node.append(make("div",event.issues.join(" · ")));
+ for(const [word,entry] of Object.entries(event.evidence||{}))node.append(qaEvidenceNode(word,entry));
+ for(const question of event.manifest||[]){
+  const evidence=make("details");evidence.append(make("summary",question.clue+" · Câu #"+question.question_id));
+  evidence.append(make("div","QA v"+question.qa_version+" · "+question.final_validator+" · Đã lưu lúc "+
+    new Date(question.reviewed_at).toLocaleString("vi-VN")),make("div","Mã nội dung: "+question.content_digest,"note"));
+  for(const [word,entry] of Object.entries(question.evidence||{}))evidence.append(qaEvidenceNode(word,entry));
+  node.append(evidence);
+ }
+ const download=make("button","Tải bằng chứng JSON","btn outline small");download.type="button";
+ download.addEventListener("click",()=>{
+  const url=URL.createObjectURL(new Blob([JSON.stringify(event,null,2)],{type:"application/json"}));
+  const link=make("a");link.href=url;link.download="KRDict-event-"+event.id+".json";link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+ });
+ node.append(download);return node;
+}
+async function loadQaLog(older=false){
+ if(qaLogBusy)return;
+ clearTimeout(qaLogTimer);qaLogBusy=true;$("qaLogOlder").disabled=true;
+ const version=qaLogVersion;
+ let more=false;
+ try{
+  const query=new URLSearchParams({limit:"100",run_id:$("qaLogRun").value,final_only:"1"});
+  if(older&&qaLogBefore!==null)query.set("before",String(qaLogBefore));
+  else if(qaLogAfter!==null)query.set("after",String(qaLogAfter));
+  const reply=await api("/api/qa-log?"+query);
+  if(version!==qaLogVersion)return;
+  const holder=$("qaLogRows");
+  if(older){qaLogHistory=true;holder.replaceChildren()}
+  else if(qaLogAfter===null)holder.replaceChildren();
+  for(const event of reply.events)holder.prepend(qaLogNode(event));
+  if(!older)qaLogAfter=reply.next_after;
+  while(holder.children.length>300)holder.lastElementChild.remove();
+  qaLogBefore=Number(holder.lastElementChild?.dataset.eventId)||reply.next_before||null;
+  more=!older&&reply.has_more&&query.has("after");
+  if(!holder.children.length)holder.append(make("p","Chưa có kết quả kiểm chứng cuối cùng cho lựa chọn này.","note"));
+  $("qaLogStatus").textContent=qaLogHistory?"Lịch sử · bấm Về trực tiếp để theo dõi":"Trực tiếp · "+new Date().toLocaleTimeString("vi-VN");
+ }catch(error){
+  if(version===qaLogVersion)$("qaLogStatus").textContent="Mất kết nối log · sẽ thử lại; giữ dữ liệu đã nhận";
+ }finally{
+  qaLogBusy=false;$("qaLogOlder").disabled=!qaLogBefore;
+  if(version!==qaLogVersion)qaLogTimer=setTimeout(()=>loadQaLog(),0);
+  else if(!qaLogHistory)qaLogTimer=setTimeout(()=>loadQaLog(),more?50:1500);
+ }
+}
+function resetQaLog(){
+ qaLogVersion++;qaLogAfter=null;qaLogBefore=null;qaLogHistory=false;
+ clearTimeout(qaLogTimer);$("qaLogRows").replaceChildren();loadQaLog();
+}
+$("qaLogRun").addEventListener("change",resetQaLog);
+$("qaLogLatest").addEventListener("click",resetQaLog);
+$("qaLogOlder").addEventListener("click",()=>loadQaLog(true));
 async function initialize(){
+ loadQaLog();
  try{await Promise.all([loadStatus(),chooseTopic(false)]);await recoverActiveExport()}
  catch(error){notice("Không tải được dữ liệu Studio: "+error.message,"error")}
 }

@@ -214,6 +214,14 @@ def create_handler(service,export_queue,facebook_oauth,youtube,instagram):
                         ids=params.get("selected", []), limit=500,
                         trash=params.get("stage", ["ready"])[0] == "trash")
                     self.respond(200, result)
+                elif url.path == "/api/qa-log":
+                    params=parse_qs(url.query)
+                    self.respond(200,service.store.list_qa_events(
+                        after=int(params['after'][0]) if 'after' in params else None,
+                        before=int(params['before'][0]) if 'before' in params else None,
+                        limit=int(params.get('limit',['100'])[0]),
+                        run_id=params.get('run_id',[''])[0],
+                        final_only=params.get('final_only',['0'])[0]=='1'))
                 elif url.path == "/api/status":
                     self.respond(200, {
                         "version": APP_VERSION,

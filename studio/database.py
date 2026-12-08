@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from .quiz import Quiz, fingerprint
 from .batch_store import BatchStore
 from .memory import QuestionMemory
+from .qa_audit import QAAuditStore
 
 class DuplicateQuestion(ValueError):
     pass
@@ -17,7 +18,7 @@ class DuplicateQuestion(ValueError):
 def utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
 
-class Store(BatchStore, QuestionMemory):
+class Store(BatchStore, QuestionMemory, QAAuditStore):
     def __init__(self, path: str | Path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -125,6 +126,7 @@ class Store(BatchStore, QuestionMemory):
             );
             """)
             # Migrate old 0.3.x SQLite in place without removing questions.
+            self.init_qa_audit(c)
             columns={row["name"] for row in c.execute("PRAGMA table_info(questions)")}
             if "batch_id" not in columns:
                 c.execute("ALTER TABLE questions ADD COLUMN batch_id TEXT NOT NULL DEFAULT ''")

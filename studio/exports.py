@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import threading
 import time
 import uuid
+from .qa_audit import audited_run
 
 class ExportQueue:
     def __init__(self,service):
@@ -79,6 +80,7 @@ class ExportQueue:
                          name='thse-repair-'+jid[:8]).start()
         return {'job_id':jid,'mode':'repair','status':'queued'}
 
+    @audited_run
     def _run_repair(self,jid,ids):
         from .run_limits import BudgetExpired
         from .krdict import KRDictError
@@ -149,6 +151,7 @@ class ExportQueue:
                     and self.service.store.batch_tasks(run['id'])):
                 return self.resume_autopilot(run['id'],recovery=True)
 
+    @audited_run
     def _run_autopilot(self,jid,plan):
         from .batch_runner import BatchRunner
         try:
@@ -213,6 +216,7 @@ class ExportQueue:
                     self._phase_at[jid]=time.monotonic()
                 job.update(changes)
 
+    @audited_run
     def _run(self,jid,ids,theme,per_video,with_voice,voice_engine):
         done=0
         try:

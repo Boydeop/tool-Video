@@ -151,15 +151,20 @@ def blind_review(quiz,generation_provider="",call=None):
 
 def verify_quiz(quiz,store,generation_provider="",mode="strict",
                 dictionary=None,reviewer=None):
+    from .qa_audit import VerificationAudit
     if mode not in ("strict","assisted"):raise ValueError("Invalid QA mode")
     mode="strict"  # Legacy assisted settings cannot bypass dictionary evidence.
+    audit=VerificationAudit(store,quiz)
+    audit.record('verification_started')
     problems=inspect_quiz(quiz)
     report={"version":6,"mode":mode,"outcome":"needs_review",
+            "audit_id":audit.base['attempt_id'],
             "structural_issues":problems,"dictionary":{},"reviewer":{},
             "issues":[],"provenance":["KRDict headword and Vietnamese senses",
                                      "KRDict final validation"]}
     if problems:
         report["issues"].extend(problems)
+        audit.decision(report)
         return report
     dict_client=dictionary or KRDict(store)
     # Only standalone lexical words are directly certifiable by dictionary.
@@ -169,9 +174,14 @@ def verify_quiz(quiz,store,generation_provider="",mode="strict",
         check_budget()
         if dictionary_failure is not None:
             entries[word]=dict(dictionary_failure)
+            audit.choice(quiz,word,entries[word],access='skipped')
             continue
+        audit.record('choice_started',word=word)
+        access='error';fetched_at=''
         try:
             data=lookup_headword(dict_client,word)
+            access='cache' if data.get('cache_hit') is True else ('api' if data.get('cache_hit') is False else 'unknown')
+            fetched_at=data.get('fetched_at','')
             exact=data.get("exact",False)
             # Definitions can mention other choices: spring is described as
             # the season after winter. Only translated headword glosses count
@@ -185,7 +195,8 @@ def verify_quiz(quiz,store,generation_provider="",mode="strict",
                                           for v in entry.get("definitions",[])][:12],
                            "headword_codes":[x.get("target_code","") for x in data.get("entries",[])][:5],
                            "match_to_clue":sense_overlap(quiz.short_clue,meanings),
-                           "source":"KRDict","reason":data.get("reason","")}
+                           "source":"KRDict","reason":data.get("reason",""),
+                           "cache_hit":data.get('cache_hit'),"fetched_at":fetched_at}
             if exact and not any(entries[word]["headword_codes"]):
                 entries[word]["exact"]=entries[word]["supported"]=False
                 entries[word]["reason"]="missing_headword_code"
@@ -193,6 +204,7 @@ def verify_quiz(quiz,store,generation_provider="",mode="strict",
                 dictionary_failure=entries[word]
                 if mode=='strict':report['blocked']=True
         except (BudgetExpired,RunCancelled):
+            audit.record('verification_interrupted')
             raise
         except Exception as exc:
             entries[word]={"exact":False,"translations":[],
@@ -205,6 +217,9 @@ def verify_quiz(quiz,store,generation_provider="",mode="strict",
                 if mode=='strict':
                     report['blocked']=not exc.retryable
                     report['retry_after']=exc.retry_after if exc.retryable else 0
+        entries[word]['match_to_displayed_meaning']=sense_overlap(
+            quiz.answer_details(word)['meaning'],entries[word]['translations'])
+        audit.choice(quiz,word,entries[word],access=access,fetched_at=fetched_at)
     report["dictionary"]=entries
     report["dictionary_confirmed"]=sum(item.get("exact") is True and bool(item.get("translations")) and any(item.get("headword_codes",[])) for item in entries.values())
     report["dictionary_total"]=4
@@ -241,6 +256,7 @@ def verify_quiz(quiz,store,generation_provider="",mode="strict",
                for issue in report["issues"])):
         report["tier"]="needs_review"
         report["reviewer"]={"available":False,"reason":"Skipped: dictionary gate failed"}
+        audit.decision(report)
         return report
     # AI proposes content upstream. Only the dictionary evidence decides
     # whether this final vocabulary check can authorize rendering.
@@ -254,4 +270,5 @@ def verify_quiz(quiz,store,generation_provider="",mode="strict",
         report["tier"]="needs_review"
         if not report["issues"]:
             report["issues"].append("KRDict chưa xác nhận đủ nguyên mục từ và nghĩa hiển thị của cả 4 đáp án")
+    audit.decision(report)
     return report

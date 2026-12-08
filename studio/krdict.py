@@ -7,6 +7,7 @@ selected Vietnamese clue matches the correct sense in its context.
 API calls use only user-owned keys and are cached; never log credentials.
 """
 from __future__ import annotations
+from datetime import datetime, timezone
 import re
 import socket
 import ssl
@@ -338,7 +339,8 @@ class KRDict:
             previous=self.store.krdict_cache_get(word)
             old=previous.get('entries',[]) if isinstance(previous,dict) and previous.get('cache_version')==CACHE_VERSION else []
             merged={str(row['target_code']):row for row in [*old,*rows] if row.get('target_code') and row.get('word')==word}
-            self.store.krdict_cache_put(word,{'exact':True,'entries':list(merged.values()),'cache_version':CACHE_VERSION})
+            self.store.krdict_cache_put(word,{'exact':True,'entries':list(merged.values()),'cache_version':CACHE_VERSION,
+                                             'fetched_at':datetime.now(timezone.utc).isoformat()})
         return {'entries':entries,'source':'KRDict','query':query}
 
     def lookup(self,word,*,fresh=False):
@@ -353,7 +355,8 @@ class KRDict:
         if isinstance(cached,dict) and cached.get("cache_version")==CACHE_VERSION:
             return {**cached,"cache_hit":True}
         # Do not rotate on rate-limit to evade provider's quota.
-        result={**self._request(word,keys[0]),"cache_version":CACHE_VERSION}
+        result={**self._request(word,keys[0]),"cache_version":CACHE_VERSION,
+                "fetched_at":datetime.now(timezone.utc).isoformat()}
         self.store.krdict_cache_put(word,result)
         return {**result,"cache_hit":False}
 

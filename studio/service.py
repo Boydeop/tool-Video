@@ -22,6 +22,15 @@ from .quiz import TOPICS, daily_plan, choose_random_topic
 from .renderer import render,draw_frame
 from .naming import video_name
 from .cache_manager import CacheManager
+from .qa_audit import qa_subject, record_saved, content_digest, current_subject
+
+
+def audited_question(method):
+    @wraps(method)
+    def wrapped(self,qid,*args,**kwargs):
+        with qa_subject(qid,_PRODUCTION.get()):
+            return method(self,qid,*args,**kwargs)
+    return wrapped
 
 def media_operation(method):
     """Exclude cleanup/metadata/preview while media files are being written."""
@@ -109,12 +118,14 @@ class Service:
                 "errors":errors,"retry_after":retry_after,"blocked":blocked,"message":"Review each Korean answer before rendering."}
 
     @media_operation
+    @audited_question
     def verify_generated(self,qid,mode="strict"):
         from .review import verify_quiz
         question=self.store.get_questions([qid])[0]
         origin=self.store.get_question_provider(qid)
         report=verify_quiz(question,self.store,origin,mode=mode)
         self.store.set_question_qa(qid,report["outcome"],report,expected=question)
+        record_saved(self.store,qid,question,report)
         return {"id":qid,"status":report["outcome"],
                 "blocked":report.get('blocked',False),"retry_after":report.get('retry_after',0),
                 "tier":report.get("tier","needs_review"),
@@ -142,6 +153,7 @@ class Service:
                 "results":results,"mode":mode}
 
     @media_operation
+    @audited_question
     def repair_generated(self,qid,initial=None,progress=None):
         from .repair import repair_quiz,replace_in_topic
         from .dictionary_bank import repair_from_bank
@@ -180,6 +192,7 @@ class Service:
                         'retry_after':(report or {}).get('retry_after',initial.get('retry_after',0))}
             if report.get("replacement"):self.store.apply_topic_replacement(qid,before,candidate,report)
             else:self.store.apply_repair(qid,before,candidate,report)
+            record_saved(self.store,qid,candidate,report)
             return {'id':qid,'status':'verified','repaired':True,'replaced':bool(report.get('replacement')),'dictionary_confirmed':4,
                     'changes':report['repair']['changes'],'issues':[],
                     'tier':report['tier']}
@@ -291,7 +304,16 @@ class Service:
                         with_voice=False,voice_engine="auto",progress=None):
         questions=self.store.get_questions(ids,status=("approved","auto_approved"))
         if not questions:raise ValueError("Chọn ít nhất một câu đã duyệt.")
-        self.require_dictionary_qa(ids)
+        task=_PRODUCTION.get() or {}
+        audit={**current_subject(),'source':'KRDict',
+               'run_id':task.get('run_id',current_subject().get('run_id','')),'task_id':task.get('id',''),
+               'question_ids':ids,'total':len(ids)}
+        try:
+            self.require_dictionary_qa(ids)
+        except ValueError:
+            self.store.append_qa_event({**audit,'kind':'render_blocked','passed':False,
+                                        'reason':'qa_missing_or_stale'})
+            raise
         config=self.production.settings()
         task=_PRODUCTION.get()
         if task:
@@ -312,6 +334,17 @@ class Service:
         topic_label=questions[0].topic if len({q.topic for q in questions})==1 else "Tổng hợp"
         level_label=questions[0].level if len({q.level for q in questions})==1 else "TOPIK MIX"
         tags=self._branding_for_video(topic_label,level_label)
+        manifest=[]
+        for qid,quiz in zip(ids,questions):
+            qa=self.store.get_question_qa(qid);report=qa['report']
+            manifest.append({'question_id':qid,'clue':quiz.short_clue,'content_digest':content_digest(quiz),
+                             'audit_id':report.get('audit_id',''),'reviewed_at':qa['reviewed_at'],
+                             'qa_version':report.get('version'),'final_validator':report.get('final_validator'),
+                             'evidence':{word:{field:entry.get(field) for field in
+                                ('headword_codes','translations','match_to_clue','match_to_displayed_meaning','cache_hit','fetched_at')}
+                                 for word,entry in report.get('dictionary',{}).items()}})
+        audit={**audit,'video':name,'manifest':manifest}
+        self.store.append_qa_event({**audit,'kind':'render_gate_passed','passed':True})
         try:
             completed=render(
                 questions,path,theme=theme,width=width or config["width"],
@@ -325,11 +358,13 @@ class Service:
             from .metadata import verify_metadata
             verify_metadata(completed,tags)
             self.store.mark_rendered(ids,completed,expected=questions)
-        except Exception:
+        except Exception as exc:
             # Failed metadata, stale content or a late encoder callback must
             # never expose an unregistered MP4 as a finished legacy video.
             path.unlink(missing_ok=True)
+            self.store.append_qa_event({**audit,'kind':'render_failed','passed':False,'reason':type(exc).__name__})
             raise
+        self.store.append_qa_event({**audit,'kind':'render_completed','passed':True})
         try:
             from .thumbnails import ensure_thumbnail
             actual_cfg={**config,"width":width or config["width"]}
