@@ -3,6 +3,7 @@ from dataclasses import replace
 import time
 from .autopilot import Plan,run_pipeline
 from .run_limits import RunCancelled
+from . import messages
 
 class BatchRunner:
     def __init__(self,service,run_id,cancel,on_update,*,clock=time.time,wait=None,processor=None,backoff=None):
@@ -47,8 +48,10 @@ class BatchRunner:
                 self.tasks=self.store.batch_tasks(self.run_id)
                 pending=[t for t in self.tasks if t['status'] in ('queued','retry_wait') and t['attempts']<t['max_attempts']]
                 if not pending:break
-                remaining=max(0,min(t['next_attempt'] for t in pending)-self.clock())
-                phase=f'Đang chờ dịch vụ phục hồi · thử lại sau {int(remaining)+1}s'
+                next_task=min(pending,key=lambda row:row['next_attempt'])
+                remaining=max(0,next_task['next_attempt']-self.clock())
+                reason=next_task.get('error') or messages.BATCH_WAIT_DEFAULT
+                phase=messages.BATCH_WAITING.format(seconds=int(remaining)+1,reason=reason[:240])
                 if phase!=self._last_phase:
                     self.snapshot('running',phase,persist=False);self._last_phase=phase
                 self.wait(min(1,max(.05,remaining)))
@@ -93,10 +96,13 @@ class BatchRunner:
             delay=max(delay,self.backoff(task['attempts']))
             self.store.fail_batch_task(task['id'],reason,delay,blocked,self.clock(),shared=provider_wait)
             if blocked:
-                return self.snapshot('blocked','Cần kiểm tra key/model trong Kết nối · sau đó bấm Tiếp tục')
+                return self.snapshot('blocked',messages.BATCH_BLOCKED.format(reason=reason[:240]))
             self.snapshot('running','Tác vụ chưa đạt · đã bỏ nội dung tạm và lên lịch tạo lại từ đầu')
         tasks=self.store.batch_tasks(self.run_id)
         done=sum(t['status']=='completed' for t in tasks)
         if done==self.plan.videos:return self.snapshot('completed',f'Hoàn tất {done}/{self.plan.videos} MP4')
         if self.cancel.is_set():return self.snapshot('cancelled',f'Đã tạm dừng · giữ {done}/{self.plan.videos} MP4 · có thể tiếp tục')
-        return self.snapshot('needs_retry',f'Đã xong {done}/{self.plan.videos} MP4 · các mục chưa xong có thể thử lại')
+        reason=next((task['error'] for task in tasks if task['status']!='completed' and task['error']),
+                    messages.BATCH_RETRY_DEFAULT)
+        return self.snapshot('needs_retry',messages.BATCH_RETRY_SUMMARY.format(
+            done=done,total=self.plan.videos,reason=reason[:240]))

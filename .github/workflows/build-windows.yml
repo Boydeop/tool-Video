@@ -240,6 +240,9 @@ jobs:
           make_latest: true
           generate_release_notes: false
           body: |
+            Tách xuất DB tương thích thành các bước sao lưu, kiểm tra schema, chuyển view và tạm dừng lịch; dùng chung định nghĩa jobs/outbound_posts khi khởi tạo và xuất.
+            Gom thông báo luồng khôi phục và hàng đợi vào messages.py. Hiển thị nguyên nhân thiếu key/quota KRDict ngay trên trạng thái dừng/chờ/thử lại.
+            Kiểm thử bản xuất có 12 lịch và các trạng thái thumbnail/production; chỉ tạm dừng lịch đang hoạt động trong bản sao, giữ nguyên DB nguồn.
             Không hạ cấp tại chỗ: EXE trước khi gộp hàng đợi không mở được DB mới vì jobs/outbound_posts là view.
             Thêm nút Tải DB tương thích bản cũ và CLI export-legacy-db: xuất riêng dữ liệu hiện tại bằng SQLite backup, chuyển view thành bảng trong bản xuất. DB đang dùng không bị sửa.
             Bản xuất giữ câu hỏi, QA, bộ nhớ và lịch ở thời điểm tải, kể cả dữ liệu trong WAL. Đã kiểm tra mở bằng Store tại ac796d7. Các tính năng/quy tắc QA vẫn phụ thuộc EXE được chọn.

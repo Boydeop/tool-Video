@@ -78,9 +78,33 @@ class DurableBatchTests(unittest.TestCase):
             with patch('studio.krdict.get_keys',return_value=[]),patch.object(service,'repair_generated') as repair:
                 result,_,_=run(service,jid)
             self.assertEqual(result['status'],'blocked')
+            self.assertIn('KRDict',result['phase'])
             self.assertEqual(sum(t['attempts'] for t in service.store.batch_tasks(jid)),1)
             self.assertEqual(service.store.list_questions(),[])
             repair.assert_not_called()
+
+    def test_dictionary_quota_reason_is_visible_while_waiting_to_retry(self):
+        with tempfile.TemporaryDirectory() as folder:
+            service=FixtureService(folder);jid=create(service,1)
+            cancel=threading.Event();clock=Clock();updates=[]
+            process=Mock(return_value={'topics':[{'reason':'KRDict HTTP 429: đã chạm quota','retry_after':120}]})
+            def wait(seconds):
+                clock.wait(seconds)
+                cancel.set()
+            runner=BatchRunner(service,jid,cancel,updates.append,processor=process,clock=clock,wait=wait)
+            runner.run()
+            phases=[item['phase'] for item in updates if item['phase'].startswith('Đang chờ')]
+            self.assertTrue(any('KRDict HTTP 429' in phase and 'thử lại sau' in phase for phase in phases))
+            process.assert_called_once()
+
+    def test_dictionary_quota_reason_remains_visible_after_last_attempt(self):
+        with tempfile.TemporaryDirectory() as folder:
+            service=FixtureService(folder);jid=create(service,1,attempts=1)
+            process=Mock(return_value={'topics':[{'reason':'KRDict HTTP 429: đã chạm quota','retry_after':120}]})
+            result,_,_=run(service,jid,processor=process)
+            self.assertEqual(result['status'],'needs_retry')
+            self.assertIn('KRDict HTTP 429',result['phase'])
+            process.assert_called_once()
 
     def test_reviewer_and_dictionary_outages_keep_retry_metadata(self):
         from studio.ai import ProviderError

@@ -38,11 +38,11 @@ class Store(BatchStore, QuestionMemory, QAAuditStore):
             con.close()
 
     def init(self):
-        from .publication_schema import backup_before_publication_migration
+        from .publication_schema import backup_before_publication_migration, legacy_tables_sql
         backup_before_publication_migration(self.path)
         with self.db() as c:
             c.execute("PRAGMA journal_mode=WAL")
-            c.executescript("""
+            c.executescript(legacy_tables_sql() + """
             CREATE TABLE IF NOT EXISTS questions(
                 id TEXT PRIMARY KEY, topic TEXT NOT NULL,
                 question TEXT NOT NULL, correct TEXT NOT NULL,
@@ -51,12 +51,6 @@ class Store(BatchStore, QuestionMemory, QAAuditStore):
                 provider TEXT NOT NULL, created_at TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS questions_status ON questions(status);
-            CREATE TABLE IF NOT EXISTS jobs(
-                id TEXT PRIMARY KEY, video_path TEXT NOT NULL,
-                caption TEXT NOT NULL, scheduled_at TEXT NOT NULL,
-                status TEXT NOT NULL, remote_id TEXT, error TEXT,
-                created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-            );
             CREATE TABLE IF NOT EXISTS daily_runs(
                 day TEXT PRIMARY KEY, topic TEXT NOT NULL,
                 result TEXT NOT NULL, created_at TEXT NOT NULL
@@ -108,18 +102,6 @@ class Store(BatchStore, QuestionMemory, QAAuditStore):
                 updated_at TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS production_runs_created ON production_runs(created_at);
-            CREATE TABLE IF NOT EXISTS outbound_posts(
-                id TEXT PRIMARY KEY,video_path TEXT NOT NULL,
-                platform TEXT NOT NULL,caption TEXT NOT NULL,
-                title TEXT NOT NULL,publish_at TEXT NOT NULL,
-                public_url TEXT NOT NULL DEFAULT '',
-                privacy TEXT NOT NULL DEFAULT 'private',
-                status TEXT NOT NULL DEFAULT 'scheduled',
-                remote_id TEXT NOT NULL DEFAULT '',
-                error TEXT NOT NULL DEFAULT '',
-                created_at TEXT NOT NULL,updated_at TEXT NOT NULL,
-                UNIQUE(video_path,platform)
-            );
             CREATE TABLE IF NOT EXISTS audit(
                 id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL,
                 kind TEXT NOT NULL, detail TEXT NOT NULL

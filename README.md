@@ -764,3 +764,8 @@ $env:GEMINI_RATE_LIMIT_COOLDOWN_SECONDS = "90"
 Các giá trị là biến môi trường của tiến trình; app không tự đọc file .env.
 Pool vẫn dùng round-robin giữa các key sẵn sàng và giữ nguyên cooldown đã nhận.
 Các key cùng dự án có thể chia sẻ quota, không bảo đảm thêm key sẽ tăng hạn mức.
+
+Thông báo hàng đợi hiển thị nguyên nhân cụ thể khi bị chặn hoặc chờ thử lại,
+bao gồm thiếu key và HTTP 429 của KRDict, kể cả khi đã hết lượt thử.
+KRDict không khả dụng chặn các câu chưa đạt kiểm chứng; MP4 đã dựng và lịch đăng
+của chúng không phụ thuộc vào một cuộc gọi KRDict mới.

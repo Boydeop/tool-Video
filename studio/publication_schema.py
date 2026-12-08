@@ -14,6 +14,34 @@ from datetime import datetime,timezone
 import uuid
 
 from .instance_lock import instance_lock
+from . import messages
+
+
+# Both bootstrap and downgrade exports use these definitions. Keep historical
+# column order: older callers may use positional INSERT statements.
+LEGACY_SCHEMAS = {
+    'jobs': """id TEXT PRIMARY KEY,video_path TEXT NOT NULL,caption TEXT NOT NULL,
+        scheduled_at TEXT NOT NULL,status TEXT NOT NULL,remote_id TEXT,error TEXT,
+        created_at TEXT NOT NULL,updated_at TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '',target_key TEXT NOT NULL DEFAULT ''""",
+    'outbound_posts': """id TEXT PRIMARY KEY,video_path TEXT NOT NULL,platform TEXT NOT NULL,
+        caption TEXT NOT NULL,title TEXT NOT NULL,publish_at TEXT NOT NULL,
+        public_url TEXT NOT NULL DEFAULT '',privacy TEXT NOT NULL DEFAULT 'private',
+        status TEXT NOT NULL DEFAULT 'scheduled',remote_id TEXT NOT NULL DEFAULT '',
+        error TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,
+        target_key TEXT NOT NULL DEFAULT '',UNIQUE(video_path,platform)""",
+}
+
+
+def legacy_tables_sql():
+    return '\n'.join(f'CREATE TABLE IF NOT EXISTS {table}({definition});'
+                     for table, definition in LEGACY_SCHEMAS.items())
+
+
+def _backup_sqlite(source, destination_path):
+    with closing(sqlite3.connect(destination_path)) as destination:
+        source.backup(destination, pages=256, sleep=.01)
+        destination.execute('PRAGMA journal_mode=DELETE')
 
 
 def _legacy_database(connection):
@@ -26,7 +54,7 @@ def _legacy_database(connection):
 def _verify_backup(path):
     with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True)) as saved:
         if saved.execute("PRAGMA quick_check").fetchone()[0]!="ok" or not _legacy_database(saved):
-            raise RuntimeError("Bản sao lưu trước migration không hợp lệ. Hãy giữ file và kiểm tra trước khi nâng cấp.")
+            raise RuntimeError(messages.PUBLICATION_BACKUP_INVALID)
 
 
 def backup_before_publication_migration(path):
@@ -50,9 +78,7 @@ def backup_before_publication_migration(path):
                 backup=path.with_name(path.stem+".pre-publication-queue."+stamp+"."+uuid.uuid4().hex[:8]+".sqlite3")
             staged=backup.with_name("."+backup.name+"."+uuid.uuid4().hex+".tmp")
             try:
-                with closing(sqlite3.connect(staged)) as destination:
-                    source.backup(destination,pages=256,sleep=.01)
-                    destination.execute("PRAGMA journal_mode=DELETE")
+                _backup_sqlite(source, staged)
                 _verify_backup(staged)
                 staged.replace(backup)
             finally:
@@ -87,7 +113,7 @@ def migrate_publications(connection):
         count=connection.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]
         copied=connection.execute('SELECT COUNT(*) FROM publication_queue WHERE legacy=?',(legacy,)).fetchone()[0]
         if copied!=count:
-            raise RuntimeError('Không thể bảo toàn lịch đăng cũ.')
+            raise RuntimeError(messages.PUBLICATION_MIGRATION_MISMATCH)
         connection.execute(f'DROP TABLE {table}')
         connection.execute(f'CREATE VIEW {table} AS SELECT {select} FROM publication_queue WHERE legacy={legacy}')
         fields=list(mapping.values())
@@ -108,6 +134,62 @@ def migrate_publications(connection):
             BEGIN DELETE FROM publication_queue WHERE legacy={legacy} AND id=OLD.id; END''')
 
 
+def _validate_export_schema(connection):
+    objects = dict(connection.execute(
+        "SELECT name,type FROM sqlite_master WHERE name IN ('jobs','outbound_posts')"))
+    has_queue = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='publication_queue'").fetchone()
+    if has_queue:
+        if any(objects.get(name) != 'view' for name in LEGACY_SCHEMAS):
+            raise ValueError(messages.LEGACY_SCHEMA_INCONSISTENT)
+        mapped = sum(connection.execute(f'SELECT COUNT(*) FROM {name}').fetchone()[0]
+                     for name in LEGACY_SCHEMAS)
+        if mapped != connection.execute('SELECT COUNT(*) FROM publication_queue').fetchone()[0]:
+            raise ValueError(messages.LEGACY_UNMAPPED_PUBLICATIONS)
+    if any(objects.get(name) not in ('table', 'view') for name in LEGACY_SCHEMAS):
+        raise ValueError(messages.LEGACY_PUBLICATIONS_MISSING)
+    return objects
+
+
+def _materialize_view(connection, table):
+    columns = [row[1] for row in connection.execute(f'PRAGMA table_info({table})')]
+    count = connection.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]
+    temporary = 'rollback_' + table
+    connection.execute(f'CREATE TABLE {temporary}({LEGACY_SCHEMAS[table]})')
+    names = ','.join(columns)
+    connection.execute(f'INSERT INTO {temporary}({names}) SELECT {names} FROM {table}')
+    if connection.execute(f'SELECT COUNT(*) FROM {temporary}').fetchone()[0] != count:
+        raise RuntimeError(messages.LEGACY_PUBLICATIONS_MISMATCH)
+    connection.execute(f'DROP VIEW {table}')
+    connection.execute(f'ALTER TABLE {temporary} RENAME TO {table}')
+
+
+def _pause_active(connection):
+    paused = 0
+    for table in LEGACY_SCHEMAS:
+        result = connection.execute(f"""UPDATE {table} SET status='needs_review',
+            error=COALESCE(error,'') || ' [Paused in legacy-compatible export]'
+            WHERE status IN ('scheduled','publishing','submitted')""")
+        paused += result.rowcount
+    connection.execute("UPDATE production_runs SET status='interrupted' WHERE status='running'")
+    connection.execute("UPDATE youtube_thumbnail_jobs SET status='needs_review' WHERE status IN ('pending','processing')")
+    return paused
+
+
+def _convert_legacy_snapshot(connection):
+    objects = _validate_export_schema(connection)
+    for table in LEGACY_SCHEMAS:
+        if objects[table] == 'view':
+            _materialize_view(connection, table)
+    paused = _pause_active(connection)
+    connection.execute('DROP TABLE IF EXISTS publication_queue')
+    connection.execute('CREATE INDEX IF NOT EXISTS jobs_due ON jobs(status,scheduled_at)')
+    connection.execute('CREATE INDEX IF NOT EXISTS outbound_due ON outbound_posts(status,publish_at)')
+    if connection.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
+        raise RuntimeError(messages.LEGACY_INTEGRITY_FAILED)
+    return paused
+
+
 def export_legacy_database(source_path, destination_path):
     """Export current WAL data to a separate legacy-compatible, paused copy.
 
@@ -117,64 +199,16 @@ def export_legacy_database(source_path, destination_path):
     source_path = Path(source_path).resolve()
     destination_path = Path(destination_path).absolute()
     if destination_path.exists() or destination_path.is_symlink():
-        raise ValueError('Chọn file mới; không ghi đè database hoặc bản sao lưu hiện có.')
+        raise ValueError(messages.LEGACY_DESTINATION_EXISTS)
     if not source_path.is_file():
-        raise ValueError('Không tìm thấy database nguồn.')
+        raise ValueError(messages.LEGACY_SOURCE_MISSING)
     destination_path.parent.mkdir(parents=True, exist_ok=True)
     staged = destination_path.with_name('.' + destination_path.name + '.' + uuid.uuid4().hex + '.tmp')
-    paused = 0
     try:
         with closing(sqlite3.connect(source_path.as_uri() + '?mode=ro', uri=True, timeout=30)) as source:
-            with closing(sqlite3.connect(staged)) as exported:
-                source.backup(exported, pages=256, sleep=.01)
+            _backup_sqlite(source, staged)
         with closing(sqlite3.connect(staged)) as exported, exported:
-            exported.execute('PRAGMA journal_mode=DELETE')
-            objects = dict(exported.execute("SELECT name,type FROM sqlite_master WHERE name IN ('jobs','outbound_posts')"))
-            has_queue = exported.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='publication_queue'").fetchone()
-            if has_queue:
-                if any(objects.get(name) != 'view' for name in ('jobs', 'outbound_posts')):
-                    raise ValueError('Schema lịch đăng không đồng nhất; không tự đoán dữ liệu cần khôi phục.')
-                mapped = sum(exported.execute(f'SELECT COUNT(*) FROM {name}').fetchone()[0]
-                             for name in ('jobs', 'outbound_posts'))
-                if mapped != exported.execute('SELECT COUNT(*) FROM publication_queue').fetchone()[0]:
-                    raise ValueError('Có lịch đăng ngoài ánh xạ tương thích; giữ database nguồn để kiểm tra.')
-            definitions = {
-                'jobs': '''id TEXT PRIMARY KEY,video_path TEXT NOT NULL,caption TEXT NOT NULL,
-                    scheduled_at TEXT NOT NULL,status TEXT NOT NULL,remote_id TEXT,error TEXT,
-                    created_at TEXT NOT NULL,updated_at TEXT NOT NULL,
-                    title TEXT NOT NULL DEFAULT '',target_key TEXT NOT NULL DEFAULT '' ''',
-                'outbound_posts': '''id TEXT PRIMARY KEY,video_path TEXT NOT NULL,platform TEXT NOT NULL,
-                    caption TEXT NOT NULL,title TEXT NOT NULL,publish_at TEXT NOT NULL,
-                    public_url TEXT NOT NULL DEFAULT '',privacy TEXT NOT NULL DEFAULT 'private',
-                    status TEXT NOT NULL DEFAULT 'scheduled',remote_id TEXT NOT NULL DEFAULT '',
-                    error TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,
-                    target_key TEXT NOT NULL DEFAULT '',UNIQUE(video_path,platform)''',
-            }
-            for table, definition in definitions.items():
-                if objects.get(table) == 'view':
-                    columns = [row[1] for row in exported.execute(f'PRAGMA table_info({table})')]
-                    count = exported.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]
-                    temporary = 'rollback_' + table
-                    exported.execute(f'CREATE TABLE {temporary}({definition})')
-                    names = ','.join(columns)
-                    exported.execute(f'INSERT INTO {temporary}({names}) SELECT {names} FROM {table}')
-                    if exported.execute(f'SELECT COUNT(*) FROM {temporary}').fetchone()[0] != count:
-                        raise RuntimeError('Không bảo toàn được lịch đăng trong bản tương thích.')
-                    exported.execute(f'DROP VIEW {table}')
-                    exported.execute(f'ALTER TABLE {temporary} RENAME TO {table}')
-                elif objects.get(table) != 'table':
-                    raise ValueError('Database không có đầy đủ lịch đăng để xuất tương thích.')
-                result = exported.execute(f"""UPDATE {table} SET status='needs_review',
-                    error=COALESCE(error,'') || ' [Paused in legacy-compatible export]'
-                    WHERE status IN ('scheduled','publishing','submitted')""")
-                paused += result.rowcount
-            exported.execute('DROP TABLE IF EXISTS publication_queue')
-            exported.execute('CREATE INDEX IF NOT EXISTS jobs_due ON jobs(status,scheduled_at)')
-            exported.execute('CREATE INDEX IF NOT EXISTS outbound_due ON outbound_posts(status,publish_at)')
-            exported.execute("UPDATE production_runs SET status='interrupted' WHERE status='running'")
-            exported.execute("UPDATE youtube_thumbnail_jobs SET status='needs_review' WHERE status IN ('pending','processing')")
-            if exported.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
-                raise RuntimeError('Bản tương thích không vượt qua kiểm tra SQLite.')
+            paused = _convert_legacy_snapshot(exported)
         _verify_backup(staged)
         # Atomic exclusive publication; never replace a file created meanwhile.
         os.link(staged, destination_path)
